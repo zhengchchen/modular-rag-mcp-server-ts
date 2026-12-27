@@ -89,6 +89,11 @@
 | 日志 | `pino` | — | 结构化日志 |
 | 评估（可选） | `promptfoo` | 0.128.0 | ⚠️ 要求 Node ≥24.15（本机当前 v24.14.0） |
 
+> **包管理器**：pnpm 10.32.1（`package.json` 的 `packageManager` 已锁定）。
+> **课 0 实测安装版本**：zod 4.6.7 / yaml 2.9.1 / typescript 5.9.3 / vitest 4.1.12 / tsx 4.23.16 / @types/node 24.19.5。
+> **环境备注**：本机 `~/.npmrc` 里原有上一家公司的内网 registry（已不可用），已改为官方源 `https://registry.npmjs.org/`。
+> pnpm 10 默认拦截依赖的 build scripts（`esbuild` 被忽略）；目前不影响 vitest，若日后报错执行 `pnpm approve-builds`。
+
 ## 6. 产出物
 
 - `src/` 各模块代码 + `tests/`（unit / integration / e2e）
@@ -102,7 +107,7 @@
 
 | 课 | 主题 | 状态 | 产出 | 复盘记录 |
 |---|---|---|---|---|
-| 0 | 工程骨架 + Settings | ⬜ | — | — |
+| 0 | 工程骨架 + Settings | ✅ | `src/core/settings.ts`、`src/observability/logger.ts`、`src/main.ts`、`tests/unit/`（9 passed） | `docs/INTERVIEW_QA.md` 课 0（5 题） |
 | 1 | MCP 最小 Server | ⬜ | — | — |
 | 2 | Libs 可插拔层 | ⬜ | — | — |
 | 3 | Ingestion 管线 | ⬜ | — | — |

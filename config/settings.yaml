@@ -1,0 +1,53 @@
+# =============================================================================
+# Modular RAG MCP Server (TypeScript) — 主配置文件
+# 字段契约：DEV_SPEC.md 3.3.5（配置管理与切换流程） / 5.3.2（settings 模块）
+# 说明：本文件只被 src/core/settings.ts 读取与校验，其他模块一律不直接读 YAML。
+# =============================================================================
+
+llm:
+  provider: openai        # azure | openai | ollama | deepseek
+  model: gpt-4o
+  api_key: YOUR_API_KEY_HERE
+  temperature: 0
+  max_tokens: 4096
+
+embedding:
+  provider: openai        # azure | openai | ollama
+  model: text-embedding-3-small
+
+vector_store:
+  backend: lancedb        # lancedb | chroma | qdrant | pinecone
+  persist_directory: ./data/db/lancedb
+  collection_name: knowledge_hub
+
+retrieval:
+  sparse_backend: bm25          # bm25
+  fusion_algorithm: rrf         # rrf | weighted_sum
+  dense_top_k: 20
+  sparse_top_k: 20
+  fusion_top_k: 10
+  rrf_k: 60
+
+rerank:
+  backend: none           # none | cross_encoder | llm
+  top_k: 5
+
+evaluation:
+  backends: [custom_metrics]    # custom_metrics | ragas | deepeval
+  metrics: [hit_rate, mrr, faithfulness]
+
+observability:
+  log_level: INFO         # DEBUG | INFO | WARNING | ERROR
+  trace_enabled: true
+  trace_file: ./logs/traces.jsonl
+  structured_logging: true
+
+ingestion:
+  chunk_size: 1000
+  chunk_overlap: 200
+  splitter: recursive     # recursive | semantic | fixed_length
+  batch_size: 100
+  chunk_refiner:
+    use_llm: false
+  metadata_enricher:
+    use_llm: false
