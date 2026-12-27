@@ -40,6 +40,26 @@
 在 VS Code 里先 `...` → **Pull**（本地与远程合并，可能出现无共同祖先的合并提示，确认即可），
 再 Push；或者删掉刚建的仓库重新建（更干净）。
 
+## 0.6 常见报错：403 `Permission to ... denied to zhengchchen`
+
+**现象**：`remote: Permission to zhengchchen/modular-rag-mcp-server-ts.git denied to zhengchchen.` + `fatal: ... returned error: 403`
+
+**已确认（2026-12-27）**：仓库存在、**public**、空仓库、owner 是 `zhengchchen`；本机系统 gitconfig 是 `credential.helper=osxkeychain`，
+且钥匙串里**没有** github.com 条目 → 这次 push 用的是 **VS Code 的 GitHub 登录凭据**，该凭据权限不足 / 已失效。
+（`denied to zhengchchen` 表示认证身份对，但**这个 token 没有该仓库写权限**。）
+
+**排查顺序（全图形界面）**：
+
+1. VS Code 左下角 **Accounts** → 看当前登录的 GitHub 是不是 `zhengchchen`
+2. 是的话：在该账号上 **Sign out** → 源代码管理 → Push → 按提示 **Sign in with GitHub**（浏览器里点 Authorize）
+3. 仍 403 → 改用 **PAT**：
+   - GitHub → Settings → Developer settings → Personal access tokens → **Tokens (classic)** → Generate new token (classic) → 勾 **`repo`** → 生成并复制
+   - VS Code 里先 Sign out GitHub（避免它再注入旧 token）→ Push → 此时 git 会提示输入 `Username` / `Password`
+   - Username 填 `zhengchchen`，Password 粘贴 PAT → 成功后自动存进 macOS 钥匙串
+4. 或者用 **GitHub Desktop**：登录 `zhengchchen` → Add local repository → 选 `MODULAR-RAG-MCP-SERVER-TS` → **Publish**
+
+**注意**：fine-grained token 需要在 Repository access 里选该仓库并给 `Contents: Read and write`，否则同样 403。
+
 ## 1. 推送方案 A：装 gh（推荐，交互最少）
 
 ```bash
