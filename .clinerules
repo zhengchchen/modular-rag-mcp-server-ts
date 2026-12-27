@@ -21,5 +21,6 @@
 - 技能：`auto-coder`（自动推进一课：原理→契约→先失败测试→实现→复盘→提交）、`qa-tester`（QA 结果按证据写入 `docs/QA_PROGRESS.md`，禁止无输出的 ✅）。
 - `DEV_SPEC.md` 是 **Python 绑定**的设计文档：只取「架构 / 数据契约 / 验收标准」，Python 专有件按 `LEARNING_PLAN.md` 第 4 节替换（MarkItDown→unpdf、Chroma→LanceDB、Ragas→自研、Streamlit→React、pytest→vitest）。
 - 日志一律写 **stderr**；**stdout 只允许 MCP 的 JSON-RPC 消息**。
+- **目录按需新建**：不预建未实现的空目录、不用 `.gitkeep` 占位（规划结构看 `05-architecture`，实现到哪建到哪）。
 - 包管理器只用 **pnpm**；配置只通过 `src/core/settings.ts` 读取。
 - 回复语言：**中文**。

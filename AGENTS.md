@@ -37,7 +37,7 @@
 | 路径别名 | `@/` = `src/`，`tsconfig.json` 的 `paths` 与 `vitest.config.ts` 的 `resolve.alias` **必须同时改** |
 | 配置 | 只有 `src/core/settings.ts` 读 `config/settings.yaml`；类型用 `z.infer<typeof SettingsSchema>` 推导 |
 | 日志 | 一律 `process.stderr`（stdout 只留给 MCP 的 JSON-RPC，见课 1） |
-| 目录 | 对齐 `DEV_SPEC.md` 5.2；TS 版把 `.py` 换成 `.ts`（还未实现的目录先用 `.gitkeep` 占位） |
+| 目录 | 规划对齐 `DEV_SPEC.md` 5.2（TS 版把 `.py` 换成 `.ts`），但**目录随课按需新建**：不预建未实现的空目录、不用 `.gitkeep` 占位 |
 | 测试 | `tests/unit|integration|e2e/*.test.ts`（对应 spec 的 `test_*.py`）；三层 + fixtures |
 | 依赖版本 | 见 `LEARNING_PLAN.md` 第 5 节（实测版本 + Node 要求） |
 
@@ -77,6 +77,7 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2026-12-27 | `rerank` 独立成 section（而不放在 `retrieval.rerank_backend`） | 便于课 4 工厂按 section 路由 |
 | 2026-12-27 | 用 `validateSettings(raw)` 代替 `validate_settings(settings)` | zod 是 parse 即校验；职责等价 |
 | 2026-12-27 | 测试文件 `config-loading.test.ts` ↔ spec `test_config_loading.py` | TS/vitest 命名约定 |
+| 2026-12-27 | 删除所有未实现的占位空目录与 21 个 `.gitkeep`，**目录实现到哪建到哪**（`logs/`、`data/`、`cache/` 等运行时目录由代码需要时自行创建） | 课 0 实际只用到 `src/core`、`src/observability`、`tests/unit`；预建 20+ 空目录纯噪音 |
 
 ## 7. 环境注意
 

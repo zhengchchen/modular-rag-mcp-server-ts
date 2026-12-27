@@ -65,3 +65,12 @@
   - 给 `01/03/04/05/07` 与 `qa-tester/references/test_patterns.md` 打了「Python 原文 / TS 覆盖」的提示条
   - 删除 `.claude/skills/.DS_Store`；`.gitignore` 去掉 `.claude/` → skills 纳入版本管理
 - 优先级约定：设计规范看 skills 的 02/04/05；进度以 `LEARNING_PLAN.md` §7 为准；TS 选型以 `LEARNING_PLAN.md` §4~§5 为准。
+
+### 目录结构精简（同会话）
+
+- **问题**：课 0 时为了「对齐 spec 目录树」预建了 20+ 个未实现的空目录 + 21 个 `.gitkeep`，实际代码只用到 `src/core`、`src/observability`、`tests/unit`。
+- **`.gitkeep` 是什么**：Git 只跟踪文件、不跟踪空目录，所以往空目录里放个占位文件才能把「空目录」提交上去；它没有任何运行时作用。学习项目还没写的目录提前占位 = 纯噪音，**可以直接删**。
+- **动作**：删掉全部 21 个 `.gitkeep` + 所有空目录（含 `scripts/`、`tests/integration/`、`tests/e2e/`、`src/libs/*`、`src/ingestion/*`、`src/mcp_server/`、`src/observability/dashboard/`、`src/observability/evaluation/`），以及 gitignore 里从未被跟踪的空运行时目录 `logs/`、`data/`、`cache/`（新的 clone 本来也没有，代码需要时再创建）。
+- **留下的骨架**：`src/{cli.ts,main.ts,core/settings.ts,observability/logger.ts}`、`tests/{unit/*.test.ts,fixtures/}`、`config/`、`docs/`、`.claude/skills/`。
+- **约定变更**：`AGENTS.md` §3 目录行 + `.clinerules` 增加「**目录按需新建**，不预建空目录、不用 `.gitkeep` 占位」，并记入 ADR。规划结构仍以 `05-architecture` / `DEV_SPEC.md` 5.2 为准。
+- **验证**：`pnpm test` 9 passed、`pnpm typecheck` 通过、`pnpm build` 正常（无代码引用被删目录；`tsconfig.json` 的 `scripts/**/*.ts` glob 匹配为空是允许的）。
