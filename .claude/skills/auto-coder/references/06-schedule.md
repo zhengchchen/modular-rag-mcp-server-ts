@@ -1,0 +1,113 @@
+## 6. 项目排期（TypeScript 学习版 · 课 0~8）
+
+> 本文件是 `LEARNING_PLAN.md` 第 7 节的**任务级展开**：每课给出目标、对应的 `DEV_SPEC.md` 任务号、产出、验收标准与测试命令。
+> **唯一进度事实来源仍是 `LEARNING_PLAN.md` 第 7 节**，本表与其保持一致（改一处要同步另一处）。
+>
+> 状态图例：`⬜` 未开始 · `🔶` 进行中 · `✅` 已完成
+> 排期原则：**一课一个可验收增量**；先写失败测试；每课结束更新 进度表 + `docs/INTERVIEW_QA.md` + `docs/lessons/lesson-XX.md` + `docs/SESSION_LOG.md` 并 commit（中文描述）。
+>
+> 注：原 Python 版 72 个任务的 ✅ 进度已清零（那些是原项目的记录）；本表只保留本仓库真实完成情况。
+
+### 阶段总览
+
+| 课 | 主题 | DEV_SPEC 阶段 / 任务 | 状态 |
+|---|---|---|---|
+| 0 | 工程骨架 + Settings | 阶段 A（A1~A3）+ 打包 | ✅ |
+| 1 | MCP 最小 Server | 阶段 E（E1~E3） | ⬜ |
+| 2 | Libs 可插拔层 | 阶段 B（B1~B7） | ⬜ |
+| 3 | Ingestion 管线 | 阶段 C（C1~C14） | ⬜ |
+| 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ⬜ |
+| 5 | 可观测性 Trace | 阶段 F（F1~F2） | ⬜ |
+| 6 | 评估体系 | 阶段 H（H1~） | ⬜ |
+| 7 | Dashboard（React 轻量版，选做） | 阶段 G（G1~） | ⬜ |
+| 8 | Agent Client（加分） | 第 7 章（Agentic RAG） | ⬜ |
+
+---
+
+### 课 0：工程骨架 + Settings ✅
+
+- **目标**：能编译、能测、能打包；配置加载 + 校验 fail-fast。
+- **产出**：`package.json` / `tsconfig.json` / `vitest.config.ts` / `tsup.config.ts` / `config/settings.yaml` / `config/prompts/*.txt` / `src/core/settings.ts` / `src/observability/logger.ts` / `src/main.ts` / `src/cli.ts` / `tests/unit/{smoke-imports,config-loading}.test.ts`
+- **验收**：`pnpm test` 9 passed；`pnpm typecheck` 0 错；缺 `embedding` 时抛 `SettingsError` 且消息含字段路径；`pnpm build` → `dist/index.js`（带 shebang）可运行。
+- **测试**：`pnpm test -- tests/unit/config-loading.test.ts`
+- **复盘**：`docs/lessons/lesson-00.md`、`docs/INTERVIEW_QA.md` 课 0（5 题）
+
+---
+
+### 课 1：MCP 最小 Server ⬜
+
+- **目标**：用 `@modelcontextprotocol/sdk` 起 stdio MCP Server，实现 `initialize` / `tools/list` / `tools/call`。
+- **对应**：DEV_SPEC E1（Server 入口 + Stdio 约束）、E2（协议解析与能力协商）、E3（tool：`query_knowledge_hub` 占位）。
+- **产出**：`src/mcp_server/server.ts`、`src/mcp_server/protocol_handler.ts`、`src/mcp_server/tools/*.ts`、`tests/e2e/mcp-client.test.ts`（子进程 JSON-RPC 或 SDK client）。
+- **验收**：`initialize` 返回 capabilities；`tools/list` 3 个工具；`tools/call` 返回规范 `content`；**stdout 只含 JSON-RPC（日志全在 stderr）**；启动 banner 从 stdout 移到 stderr。
+- **测试**：`pnpm test -- tests/e2e/mcp-client.test.ts`
+
+---
+
+### 课 2：Libs 可插拔层 ⬜
+
+- **目标**：`Base*` 接口 + Factory（LLM / Embedding / Splitter / VectorStore / Reranker / Evaluator），配置驱动切换。
+- **对应**：DEV_SPEC B1~B7。
+- **产出**：`src/libs/{llm,embedding,splitter,vector_store,reranker,evaluator}/*.ts`、对应 `tests/unit/*factory*.test.ts`。
+- **验收**：Fake provider 验证工厂路由；未知 provider 报可读错误；缺省 provider 不会静默兜底。
+- **测试**：`pnpm test -- tests/unit/llm-factory.test.ts`
+
+---
+
+### 课 3：Ingestion 管线 ⬜
+
+- **目标**：PDF → Markdown（`unpdf`）→ Chunk → Transform → Embedding → Upsert；SHA256 幂等跳过；SQLite 历史。
+- **对应**：DEV_SPEC C1~C14。
+- **产出**：`src/core/types.ts`（Document/Chunk/ChunkRecord）、`src/ingestion/**`、`src/libs/loader/**`、`tests/{unit,integration,e2e}` 相关用例。
+- **验收**：样例文档可 ingest；**重复运行第二次跳过**；chunk id 稳定（同内容同 id）；向量库/LanceDB 有产物。
+- **测试**：`pnpm test -- tests/e2e/ingestion.test.ts`
+
+---
+
+### 课 4：检索链路 ⬜
+
+- **目标**：**自研 BM25**（中文分词用 `@node-rs/jieba` 或 `Intl.Segmenter`）、Dense 检索、RRF、Hybrid 编排、Rerank fallback。
+- **对应**：DEV_SPEC D1~D7。
+- **产出**：`src/core/query_engine/{query_processor,dense_retriever,sparse_retriever,fusion,hybrid_search,reranker}.ts`、`src/ingestion/storage/bm25_indexer.ts`、对应单测/集成测试。
+- **验收**：fixture 语料上 BM25 命中预期 chunk；RRF 输出确定性；任一路失败可降级到单路；Rerank 异常自动 fallback 且标记 `fallback`。
+- **测试**：`pnpm test -- tests/unit/fusion-rrf.test.ts` + `tests/integration/hybrid-search.test.ts`
+
+---
+
+### 课 5：可观测性 Trace ⬜
+
+- **目标**：`TraceContext`（`trace_id` / `trace_type` / stages / 耗时 / `finish()` / `to_dict()`）+ JSON Lines 持久化 + Ingestion/Query 双链路打点。
+- **对应**：DEV_SPEC F1~F2。
+- **产出**：`src/core/trace/{trace_context,trace_collector}.ts`、`logs/traces.jsonl` 写入、相关单测。
+- **验收**：一次 query 产生一条完整 trace（各阶段耗时 + 候选数）；一次 ingestion 产生一条；日志文件可解析为 JSON Lines。
+- **测试**：`pnpm test -- tests/unit/trace-context.test.ts`
+
+---
+
+### 课 6：评估体系 ⬜
+
+- **目标**：自研指标 `hit_rate` / `MRR` + LLM-as-judge（faithfulness）；golden test set 回归。
+- **对应**：DEV_SPEC H 阶段（原 Ragas → 本仓库自研，见 `LEARNING_PLAN.md` §4）。
+- **产出**：`src/libs/evaluator/**`、`src/observability/evaluation/**`、`tests/fixtures/golden_test_set.json`、`tests/unit/custom-evaluator.test.ts`。
+- **验收**：给定 query + retrieved_ids + golden_ids 输出稳定 metrics；无 LLM key 时仍可跑检索类指标。
+- **测试**：`pnpm test -- tests/unit/custom-evaluator.test.ts`
+
+---
+
+### 课 7：Dashboard（选做，React 轻量版）⬜
+
+- **目标**：用 React 做最小可视化（系统总览 / 数据浏览 / trace 查看），不追求原版 Streamlit 六页面。
+- **对应**：DEV_SPEC G 阶段（原 Streamlit → React）。
+- **产出**：`src/observability/dashboard/**`（或单独 `web/` 目录，届时定）、对应组件测试。
+- **验收**：能展示当前配置 + 数据统计 + trace 列表；`pnpm build` 仍通过。
+- **测试**：`pnpm test -- tests/unit/dashboard-config.test.ts`
+
+---
+
+### 课 8：Agent Client（加分）⬜
+
+- **目标**：用 TS 写一个 tool-calling 循环的 Agent Client，调用本仓库的 MCP Server。
+- **对应**：DEV_SPEC 第 7 章（Agentic RAG / 自建 Agent Client）。
+- **产出**：`scripts/agent-client.ts`（或 `src/agent/**`）、`tests/e2e/agent-client.test.ts`。
+- **验收**：Agent 能完成「提问 → 调 `query_knowledge_hub` → 基于检索结果回答」闭环（可用 Fake LLM 测）。
+- **测试**：`pnpm test -- tests/e2e/agent-client.test.ts`

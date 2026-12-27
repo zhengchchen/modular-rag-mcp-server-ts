@@ -13,6 +13,11 @@
 - 会话交接日志：`docs/SESSION_LOG.md`
 - 每课学习总结（代码位置 + 面试题速览）：`docs/lessons/lesson-XX.md`
 - 推送远程 & 打包运行：`docs/GIT_AND_RELEASE.md`
+- **编码设计规范（skills，已纳入版本管理）**：`.claude/skills/auto-coder/references/`
+  - `02-features`（特性边界）、`04-testing`（TDD + 分层）、`05-architecture`（目录 / 模块 / 数据契约）= **规范**
+  - `06-schedule` = 课 0~8 任务级排期（与 `LEARNING_PLAN.md` §7 同步，冲突时以 §7 为准）
+  - `03-tech-stack` = 原 Python 选型快照（TS 选型看 `LEARNING_PLAN.md` §5）
+  - 可用技能：`auto-coder`（按 spec 自动推进一课）、`qa-tester`（按证据把 QA 记录写进 `docs/QA_PROGRESS.md`）
 
 ## 2. 当前状态
 

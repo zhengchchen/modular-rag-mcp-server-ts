@@ -13,6 +13,12 @@
 - 每课结束必须做齐：更新 `LEARNING_PLAN.md` 第 7 节进度表 → 追加 `docs/INTERVIEW_QA.md`（3~5 题）→ 追加 `docs/SESSION_LOG.md` → `git commit`。
 - **commit 约定**：类型用英文缩写（`feat` / `fix` / `docs` / `chore` / `test` / `refactor`），**描述用中文**（如 `feat: 新增 MCP Server 最小实现`）。
 - 每课结束时同步新增 `docs/lessons/lesson-XX.md`（原理 + 代码位置 + 面试题速览）。
+
+## 编码设计规范（`.claude/skills/`）
+- **规范来源**：`.claude/skills/auto-coder/references/` 的 `02-features`（特性边界）、`04-testing`（TDD + 分层）、`05-architecture`（目录 / 模块 / 数据契约）。
+- **排期**：`06-schedule.md` = 课 0~8 任务级排期；**与 `LEARNING_PLAN.md` 第 7 节冲突时，以 `LEARNING_PLAN.md` 第 7 节为准**。
+- `03-tech-stack.md` 是**原 Python** 选型快照，TS 选型以 `LEARNING_PLAN.md` 第 4~5 节为准（unpdf / LanceDB / 自研评估 / React / vitest / pnpm）。
+- 技能：`auto-coder`（自动推进一课：原理→契约→先失败测试→实现→复盘→提交）、`qa-tester`（QA 结果按证据写入 `docs/QA_PROGRESS.md`，禁止无输出的 ✅）。
 - `DEV_SPEC.md` 是 **Python 绑定**的设计文档：只取「架构 / 数据契约 / 验收标准」，Python 专有件按 `LEARNING_PLAN.md` 第 4 节替换（MarkItDown→unpdf、Chroma→LanceDB、Ragas→自研、Streamlit→React、pytest→vitest）。
 - 日志一律写 **stderr**；**stdout 只允许 MCP 的 JSON-RPC 消息**。
 - 包管理器只用 **pnpm**；配置只通过 `src/core/settings.ts` 读取。

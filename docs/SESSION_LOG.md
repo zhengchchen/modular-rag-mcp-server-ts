@@ -54,3 +54,14 @@
 
 - 复习方式：先「闭卷自测」8 题（概念 3 / 代码细节 3 / 场景 2），答完再对照 `docs/INTERVIEW_QA.md` 课 0 + `docs/lessons/lesson-00.md` 批改。
 - 当日可验证状态：`pnpm test` → 2 files / 9 passed；`pnpm typecheck` 通过；`pnpm build` → `dist/index.js`。
+
+### `.claude/skills` 接入与 TS 适配（同会话）
+
+- 来源：从原 Python 仓库逐字节复制来的 4 个 skill（auto-coder / qa-tester / resume-writer / skill-creator）。
+- 适配内容（TypeScript 化）：
+  - `auto-coder/SKILL.md`：`.venv`/`python`/`pytest` → `pnpm`/`vitest`/`tsc`；进度改为 `LEARNING_PLAN.md` §7；加了 TS 规则（配置只经 settings、日志写 stderr、`@/` 别名、commit 中文描述）
+  - `qa-tester/SKILL.md`：去掉 Streamlit AppTest / pytest / python 脚本，改成 vitest + `pnpm typecheck`/`build` + MCP 子进程 JSON-RPC 的测试矩阵；记录文件改为 `docs/QA_PROGRESS.md`
+  - `auto-coder/references/06-schedule.md`：**原 72 个 Python 任务的排期 → 课 0~8 排期**（课 0 ✅，其余 ⬜；原项目 ✅ 进度已清零）
+  - 给 `01/03/04/05/07` 与 `qa-tester/references/test_patterns.md` 打了「Python 原文 / TS 覆盖」的提示条
+  - 删除 `.claude/skills/.DS_Store`；`.gitignore` 去掉 `.claude/` → skills 纳入版本管理
+- 优先级约定：设计规范看 skills 的 02/04/05；进度以 `LEARNING_PLAN.md` §7 为准；TS 选型以 `LEARNING_PLAN.md` §4~§5 为准。
