@@ -17,6 +17,29 @@
 > 提示：前 5 个 commit 的作者邮箱是 `zhengchengchen@users.noreply.github.com`（拼写多了 `g`），
 > GitHub 可能不把它们算到你的头像下。若在意，可在首次推送前重写作者（见文末「可选：重写作者邮箱」）。
 
+## 0.5 首次推送前：先建空仓库（网页，不用命令行）
+
+> 报错 `remote: Repository not found` 就是这一步还没做。
+
+1. 打开 <https://github.com/new>（或 GitHub 右上角 `+` → New repository）
+2. **Repository name 填 `modular-rag-mcp-server-ts`**（要和本地 remote 的 URL 一字不差）
+3. 选 Private 或 Public
+4. ⚠️ **Initialization 三项都不要勾**：不勾 Add a README、不勾 .gitignore、不勾 license
+   （勾了远程就有提交，本地 push 会报 `rejected / fetch first`）
+5. 点 **Create repository**
+
+### 建好之后推送（不用命令行）
+
+**VS Code 源代码管理面板**：
+1. 打开「源代码管理」（⌃⇧G）
+2. 点 `...` 菜单 → **Publish Branch**（没有远端分支时）或 **Push / Sync Changes**
+3. 首次会提示登录 GitHub → 允许 VS Code 内置 GitHub 认证（浏览器授权一次即可，之后自动带 token 走 HTTPS）
+4. 成功后 GitHub 页面刷新就能看到文件与提交
+
+**如果远程已存在分支（不小心勾了 README）**：
+在 VS Code 里先 `...` → **Pull**（本地与远程合并，可能出现无共同祖先的合并提示，确认即可），
+再 Push；或者删掉刚建的仓库重新建（更干净）。
+
 ## 1. 推送方案 A：装 gh（推荐，交互最少）
 
 ```bash
