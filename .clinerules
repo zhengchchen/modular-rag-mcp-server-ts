@@ -1,0 +1,17 @@
+# Cline 会话规则（每次会话生效）
+
+## 开工前必读（按顺序）
+1. `AGENTS.md` — 长期记忆：项目背景、技术约定、命令、决策记录
+2. `LEARNING_PLAN.md` 第 7 节 — 进度表（**唯一事实来源**）
+3. `docs/INTERVIEW_QA.md` 最后 1~2 课 — 已覆盖的面试点
+4. `docs/SESSION_LOG.md` 最后 1 条 — 上次会话结论与下一步
+
+## 硬性规则
+- 这是**学习项目**（前端 → Agent 开发转型，面试导向），不是交付型项目：
+  先讲原理（中文 + 前端类比）→ 定契约 → **先写失败测试** → 最小实现 → 复盘。
+- **不要一次性输出整个模块**；每节课一小步，讲关键行与取舍。
+- 每课结束必须做齐：更新 `LEARNING_PLAN.md` 第 7 节进度表 → 追加 `docs/INTERVIEW_QA.md`（3~5 题）→ 追加 `docs/SESSION_LOG.md` → `git commit`（`feat(lesson-N): ...`）。
+- `DEV_SPEC.md` 是 **Python 绑定**的设计文档：只取「架构 / 数据契约 / 验收标准」，Python 专有件按 `LEARNING_PLAN.md` 第 4 节替换（MarkItDown→unpdf、Chroma→LanceDB、Ragas→自研、Streamlit→React、pytest→vitest）。
+- 日志一律写 **stderr**；**stdout 只允许 MCP 的 JSON-RPC 消息**。
+- 包管理器只用 **pnpm**；配置只通过 `src/core/settings.ts` 读取。
+- 回复语言：**中文**。
