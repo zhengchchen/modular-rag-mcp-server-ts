@@ -33,3 +33,11 @@
 
 **下一步**
 - 课 1 · MCP 最小 Server（spec E1~E3）：引入 `@modelcontextprotocol/sdk`，实现 `initialize` / `tools/list` / `tools/call`，保持「stdout 纯净」。
+
+### 同会话补充（打包 / 推送准备 / 沉淀）
+
+- **打包链路**：加 `tsup`（`tsup.config.ts`）→ `dist/index.js`（5.9KB，ESM，带 shebang）；把入口拆成 `src/cli.ts`（薄壳）+ `src/main.ts`（纯函数），`package.json` 加 `bin: modular-rag-mcp`、`scripts.build` / `scripts.start`。
+- **验证**：`pnpm build` 成功；`node dist/index.js` → stdout banner + stderr JSON 日志，退出 0；`pnpm typecheck` 退出 0；`pnpm test` 9 passed。
+- **文档**：`docs/lessons/lesson-00.md`（今日总结：原理 + **代码行号地图** + 面试题速览 + 延伸问答）、`docs/GIT_AND_RELEASE.md`（推送方案 + 打包运行 + commit 规范）。
+- **git / 远端**：`origin` → `https://github.com/zhengchchen/modular-rag-mcp-server-ts.git`（HTTPS；本机无 ssh key 且 22 端口被代理拦截，故不走 SSH）；仓库级 `user.email` 改为 `zhengchchen@users.noreply.github.com`；尚未 push（需 PAT 或 `brew install gh`）。
+- **提交规范（用户要求）**：类型用英文缩写（feat/fix/docs/chore…），描述用中文。

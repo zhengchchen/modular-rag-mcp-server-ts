@@ -10,7 +10,9 @@
 - 这是**学习项目**（前端 → Agent 开发转型，面试导向），不是交付型项目：
   先讲原理（中文 + 前端类比）→ 定契约 → **先写失败测试** → 最小实现 → 复盘。
 - **不要一次性输出整个模块**；每节课一小步，讲关键行与取舍。
-- 每课结束必须做齐：更新 `LEARNING_PLAN.md` 第 7 节进度表 → 追加 `docs/INTERVIEW_QA.md`（3~5 题）→ 追加 `docs/SESSION_LOG.md` → `git commit`（`feat(lesson-N): ...`）。
+- 每课结束必须做齐：更新 `LEARNING_PLAN.md` 第 7 节进度表 → 追加 `docs/INTERVIEW_QA.md`（3~5 题）→ 追加 `docs/SESSION_LOG.md` → `git commit`。
+- **commit 约定**：类型用英文缩写（`feat` / `fix` / `docs` / `chore` / `test` / `refactor`），**描述用中文**（如 `feat: 新增 MCP Server 最小实现`）。
+- 每课结束时同步新增 `docs/lessons/lesson-XX.md`（原理 + 代码位置 + 面试题速览）。
 - `DEV_SPEC.md` 是 **Python 绑定**的设计文档：只取「架构 / 数据契约 / 验收标准」，Python 专有件按 `LEARNING_PLAN.md` 第 4 节替换（MarkItDown→unpdf、Chroma→LanceDB、Ragas→自研、Streamlit→React、pytest→vitest）。
 - 日志一律写 **stderr**；**stdout 只允许 MCP 的 JSON-RPC 消息**。
 - 包管理器只用 **pnpm**；配置只通过 `src/core/settings.ts` 读取。

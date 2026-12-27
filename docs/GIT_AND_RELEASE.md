@@ -1,0 +1,108 @@
+# 推送远程 & 打包运行
+
+> 对应仓库：`https://github.com/zhengchchen/modular-rag-mcp-server-ts`
+> 远端已添加：`git remote -v` → `origin https://github.com/zhengchchen/modular-rag-mcp-server-ts.git`
+> 若要换名字：`git remote set-url origin <新地址>`
+
+## 0. 本机现状（已确认）
+
+| 项 | 状态 |
+|---|---|
+| `gh` CLI | ❌ 未安装（brew 可用：`/opt/homebrew/bin/brew`） |
+| SSH key | ❌ `~/.ssh` 不存在 |
+| SSH 22 端口 | ❌ 被代理拦截（`Connection closed by 198.18.0.189 port 22`）→ **不建议走 SSH** |
+| git 身份 | 仓库级：`zhengchchen <zhengchchen@users.noreply.github.com>`（全局 `~/.gitconfig` 不存在） |
+| 远端 | ✅ 已 `git remote add origin`（HTTPS） |
+
+> 提示：前 5 个 commit 的作者邮箱是 `zhengchengchen@users.noreply.github.com`（拼写多了 `g`），
+> GitHub 可能不把它们算到你的头像下。若在意，可在首次推送前重写作者（见文末「可选：重写作者邮箱」）。
+
+## 1. 推送方案 A：装 gh（推荐，交互最少）
+
+```bash
+brew install gh
+gh auth login                 # 选 GitHub.com → HTTPS → Login with a web browser
+gh auth setup-git             # 让 git 走 gh 的 HTTPS 凭据
+gh repo create zhengchchen/modular-rag-mcp-server-ts --private   # 先建空仓库（不加 README）
+git push -u origin main
+```
+
+`--private` 换 `--public` 即为公开仓库。
+
+## 2. 推送方案 B：网页建仓库 + PAT（不装 gh）
+
+1. GitHub 网页 → New repository → 名称 `modular-rag-mcp-server-ts`，**不要**勾 README / .gitignore（避免非空仓库冲突）
+2. 生成 token：Settings → Developer settings → Personal access tokens
+   - Classic：勾 `repo`
+   - 或 Fine-grained：Repository access 选该仓库，权限给 `Contents: Read and write`
+3. 本机执行：
+
+```bash
+git config --global credential.helper osxkeychain   # 让 macOS keychain 记住 token
+git push -u origin main
+# 提示 Username: zhengchchen   Password: <粘贴 PAT（不是登录密码）>
+```
+
+## 3. 推送后自检
+
+```bash
+git log --oneline -5          # 本地
+git ls-remote origin          # 看远端是否有 main
+# 或 gh repo view --web
+```
+
+## 4. 打包与运行
+
+| 命令 | 做什么 |
+|---|---|
+| `pnpm install` | 装依赖（pnpm 10，`packageManager` 已锁 `pnpm@10.32.1`） |
+| `pnpm dev` | 开发运行：`tsx src/cli.ts`（TS 直跑，不打包） |
+| `pnpm test` / `pnpm test:unit` | vitest 全量 / 只跑单测 |
+| `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm build` | `tsup` 打包 → `dist/index.js`（ESM 单文件 + `.map`） |
+| `pnpm start` | 跑打包产物：`node dist/index.js` |
+| `pnpm link --global` | 把 `modular-rag-mcp` 命令链接到全局（`bin` 字段 → `dist/index.js`） |
+
+### 为什么需要打包器
+
+- Node 的 ESM **不认** `tsconfig.json` 的 `paths`（`@/core/settings` 会解析失败）
+- esbuild（tsup 内核）原生支持 paths，顺带产出可执行单文件 + shebang，后面给 MCP Client 当命令用最省事
+
+### 配置文件的路径约定
+
+`src/main.ts` 用 `new URL('../config/settings.yaml', import.meta.url)` 找配置：
+- 开发时在 `src/` → 向上是仓库根 ✅
+- 打包后在 `dist/index.js` → 向上还是仓库根 ✅
+- 也可以显式传路径：`node dist/index.js /abs/path/settings.yaml`
+- ⚠️ 因此**不要把 `dist/` 单独拷走**（否则找不到 `config/settings.yaml`）；要分发就带整个仓库或把 config 一起带上
+
+### 课 1 之后（占位，届时补）
+
+MCP Client 配置会是类似这样（等课 1 真正实现 MCP 后再写准确内容）：
+
+```jsonc
+{
+  "mcpServers": {
+    "rag-knowledge-hub": {
+      "command": "node",
+      "args": ["/Users/zhengchengchen/Workspace/Personal/AI/MODULAR-RAG-MCP-SERVER-TS/dist/index.js"]
+    }
+  }
+}
+```
+
+## 5. 提交信息约定（本项目）
+
+- **类型用英文缩写**：`feat` / `fix` / `docs` / `refactor` / `test` / `chore`
+- **描述用中文**，例如：`feat: 新增 MCP Server 最小实现`、`fix: 修正配置缺失时的错误提示`
+- 可带范围：`feat(mcp): 注册 query_knowledge_hub 工具`
+
+## 6. （可选）重写作者邮箱
+
+只在**首次推送前**做（推送后重写需要 force push）：
+
+```bash
+git rebase --root --exec 'git commit --amend --no-edit --author="zhengchchen <zhengchchen@users.noreply.github.com>"'
+```
+
+注意：重写会改变所有 commit hash，文档里引用的旧 hash 会失效。

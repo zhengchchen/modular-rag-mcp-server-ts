@@ -79,6 +79,7 @@
 | 校验 | `zod` | — | 配置 + tool 参数 |
 | 配置 | `yaml` | — | 读 `config/settings.yaml` |
 | 测试 | `vitest` | — | 三层测试 |
+| 打包 | `tsup` | 9.0.0 | esbuild 内核，支持 tsconfig paths；产出单文件 `dist/index.js` |
 | 切分 | `@langchain/textsplitters` | 1.0.2 | 或自研 RecursiveCharacterTextSplitter |
 | 向量库 | `@lancedb/lancedb` | 0.42.1 | Node ≥22，peer `apache-arrow >=15 <22` |
 | SQLite | `better-sqlite3` | 13.2.0 | Node ≥22 |

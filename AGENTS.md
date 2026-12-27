@@ -11,12 +11,14 @@
 - 设计与验收标准（原文 Python 绑定）：`DEV_SPEC.md`
 - 面试题库（每课 3~5 题，答案落到自己的代码）：`docs/INTERVIEW_QA.md`
 - 会话交接日志：`docs/SESSION_LOG.md`
+- 每课学习总结（代码位置 + 面试题速览）：`docs/lessons/lesson-XX.md`
+- 推送远程 & 打包运行：`docs/GIT_AND_RELEASE.md`
 
 ## 2. 当前状态
 
 | 项 | 值 |
 |---|---|
-| 最近提交 | `293975a` feat(lesson-0): TS skeleton + zod settings validation + stderr logger + tests |
+| 最近提交 | `git log --oneline -1`（课 0 代码提交 `293975a`；每课摘要见 `docs/SESSION_LOG.md`） |
 | 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main） |
 | 下一课 | 课 1 · MCP 最小 Server（spec E1~E3） |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
@@ -38,10 +40,13 @@
 
 ```bash
 pnpm install
+pnpm dev           # tsx src/cli.ts（开发运行；课 1 后换成 MCP Server）
 pnpm test          # vitest run
 pnpm test:unit     # 只跑单测
 pnpm typecheck     # tsc --noEmit
-pnpm dev           # tsx src/main.ts（课 1 后改成 MCP Server 入口）
+pnpm build         # tsup -> dist/index.js（打包）
+pnpm start         # node dist/index.js（跑打包产物）
+pnpm link --global # 全局命令 modular-rag-mcp
 ```
 
 > 若 `run_commands` 的 cwd 与 VS Code 终端不一致（Cline 常见），用 `pnpm --dir <仓库绝对路径> ...`。
@@ -52,7 +57,8 @@ pnpm dev           # tsx src/main.ts（课 1 后改成 MCP Server 入口）
 2. **契约**：先定 TS `interface` / `zod` schema，不写实现
 3. **测试**：先写失败测试（vitest），把验收标准写死
 4. **实现**：最小可用切片，讲关键行；**不要一次性甩整个模块**
-5. **复盘**：更新 `LEARNING_PLAN.md` 第 7 节 → 追加 `docs/INTERVIEW_QA.md` 本课 3~5 题 → 追加 `docs/SESSION_LOG.md` → `git commit`（`feat(lesson-N): ...`）
+5. **复盘**：更新 `LEARNING_PLAN.md` 第 7 节 → 追加 `docs/INTERVIEW_QA.md` 本课 3~5 题 → 追加 `docs/SESSION_LOG.md` → `git commit`
+   - **commit 规范**：类型用英文缩写（`feat` / `fix` / `docs` / `chore` / `test` / `refactor`），**描述用中文**，如 `feat: 新增 MCP Server 最小实现`、`fix: 修正配置缺失时的错误提示`
 
 ## 6. 决策记录（ADR 简表，后续决策继续往下加）
 

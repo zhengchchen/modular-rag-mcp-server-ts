@@ -5,7 +5,7 @@
  *       验证 A3 的验收标准：配置缺失/非法要 fail-fast 并以非 0 退出。
  * 课 1：这里会被替换成 MCP Server 的 stdio 启动流程。
  */
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import { loadSettings, SettingsError } from '@/core/settings';
 import { getLogger } from '@/observability/logger';
@@ -39,7 +39,6 @@ export function main(settingsPath: string = DEFAULT_SETTINGS_PATH): number {
   }
 }
 
-// 仅在被直接执行时运行（被 import 时不触发，方便后续写测试）
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = main();
-}
+// 说明：这里只导出纯函数 main()，不产生副作用（便于单测 import）。
+// 真正的进程入口在 `src/cli.ts`（dev: tsx src/cli.ts；build 后: node dist/index.js）。
+
