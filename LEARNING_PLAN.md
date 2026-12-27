@@ -1,0 +1,97 @@
+# 学习路线图 · TypeScript → Agent 开发（面试导向）
+
+> 本文件是这个仓库的**学习总纲**，与 `DEV_SPEC.md`（原项目设计规格，Python 绑定）配合使用：
+> **`DEV_SPEC.md` 提供架构、模块边界、数据契约与验收标准；本文件决定学习顺序、范围取舍、每节课的产出物。**
+> 我们**不追求与 Python 原版逐行对齐**，只追求一件事：原理讲得清、代码写得出、面试答得上。
+
+## 0. 定位
+
+| 项 | 内容 |
+|---|---|
+| 目标 | 前端 → Agent / LLM 应用开发转型，借本项目把 RAG + MCP + 评估 + 可观测性完整走一遍 |
+| 语言 | TypeScript（Node 24 / ESM），`zod` 做运行时校验 |
+| 判断标准 | **讲得清原理 · 写得出代码 · 答得上高频面试题**（而不是"功能全都有"） |
+| 协作方式 | 一节课 = 一个小任务：原理 → 契约 → 测试 → 实现 → 复盘（面试卡片） |
+
+## 1. 起点分析：哪些是存量，哪些是增量
+
+**已有的（直接用，不重复学）**
+
+- TS 类型系统 / 工程化（tsconfig、vitest、包管理）
+- 异步编程、HTTP / JSON、流式传输 → MCP 的 JSON-RPC over stdio 对你并不陌生
+- React → 阶段 G 的 Dashboard 是你的主场，也是相对 Python 候选人的差异化亮点
+- 前端"接口 / 组件 / 状态"的直觉 → 正好用来理解"可插拔组件 + Factory + 配置驱动"
+
+**要补的（面试重点）**
+
+- 向量与相似度：Embedding、cosine、维度、批量调用
+- 稀疏检索 BM25：TF / IDF / 文档长度归一化 / 中文分词
+- RRF 融合与两段式检索（粗排 → 精排）
+- Rerank：Cross-Encoder vs Bi-Encoder 的区别、为什么贵、为什么准
+- RAG 评估指标：hit_rate / MRR / faithfulness / context precision
+- LLM 应用工程化：prompt 模板、降级回退、幂等去重、白盒化 trace
+- MCP 协议细节：tools / resources / prompts、capabilities、stdio 传输、错误码
+
+## 2. 每节课的协作节奏（固定 5 步）
+
+1. **原理**：先用前端熟悉的东西类比讲清楚——这一步为什么存在、解决什么问题、代价是什么
+2. **契约**：先定 TS `interface` + `zod` schema（对应 spec 里的数据契约），不写实现
+3. **测试**：先写失败测试（vitest），把验收标准写死
+4. **实现**：按最小可用切片实现，讲关键行与取舍，而不是一次性甩一个文件给你
+5. **复盘**：写入 `docs/INTERVIEW_QA.md`——本模块 3~5 个高频问题 + 基于**自己代码**的回答
+
+> 每节课结束都会更新 `docs/INTERVIEW_QA.md`，期末直接变成面试题库。
+
+## 3. 阶段路线（对齐 `DEV_SPEC.md` 的任务编号）
+
+| 课 | 主题 | 对应 spec | 核心学什么 | 面试高频点 |
+|---|---|---|---|---|
+| 0 | 工程骨架 | A1~A3 | TS 工程 + 测试基座 + Settings(`zod` 校验) | "配置写错了你怎么早发现"、"为什么不用 any" |
+| 1 | MCP 最小 Server | E1~E3 | JSON-RPC over stdio、tool 注册与调用、错误码 | MCP 是什么、和 Function Calling 的区别、为什么日志不能写 stdout |
+| 2 | Libs 可插拔层 | B1~B7 | 抽象接口 + Factory + 配置驱动切换后端 | "如何零代码切换 LLM / 嵌入 / 向量库"（策略 / 工厂 / 依赖倒置） |
+| 3 | Ingestion 管线 | C1~C14 | PDF→MD、切分、元数据增强、图像描述、SHA256 幂等、SQLite 历史 | Chunk 怎么定、为什么要 overlap、幂等去重怎么做 |
+| 4 | 检索链路 | D1~D7 | **自研 BM25**、Dense 检索、RRF、Hybrid 编排、Rerank fallback | BM25 公式、为什么混合、RRF 为何有效、rerank 的时机与代价 |
+| 5 | 可观测性 | F1+ | TraceContext、两条链路打点、jsonl trace | "线上答错了你怎么定位" |
+| 6 | 评估体系 | H 阶段 | 自研 hit_rate / MRR + LLM-as-judge | RAG 怎么量化评估、离线指标与线上指标的区别 |
+| 7 | Dashboard（选做） | G 阶段 | React 可视化六页面（前端主场） | 工程完整度、白盒化展示 |
+| 8 | 加分项 | 第 7 章 | TS 写的 Agent Client 调自己的 MCP Server（tool-calling 循环） | Agent 循环、工具编排、上下文管理 |
+
+## 4. 范围取舍（拒绝 100% 复刻）
+
+- **必做（面试核心）**：课 0、1、2、3、4、5、6
+- **选做（差异化亮点）**：课 7 —— 用 React 做轻量版，比原版 Streamlit 更可控
+- **加分**：课 8 —— Agent Client，直接对应"Agent 开发"岗位
+- **明确替换的 Python 专有件**：
+
+| 原 Python | TS 替代 | 说明 |
+|---|---|---|
+| MarkItDown | `unpdf` + 自写 Markdown 化 | 手写启发式规则是加分项，面试可讲 |
+| Chroma 内嵌客户端 | `@lancedb/lancedb` | TS 原生、可内嵌；JS 版 chromadb 需独立 server |
+| Ragas | 自研指标 + LLM-as-judge（需要现成框架再上 `promptfoo`） | 自己算一遍 hit_rate / MRR 才算懂 |
+| Streamlit | React | 课 7 |
+| pytest | vitest | unit / integration / e2e 三层保留 |
+
+## 5. 依赖备忘（版本已在 npm registry 核验，2026-12-27）
+
+| 用途 | 包 | 版本 | 备注 |
+|---|---|---|---|
+| MCP | `@modelcontextprotocol/sdk` | 1.32.3 | 官方 TS SDK，peer `zod ^3.25 \|\| ^4.0` |
+| 校验 | `zod` | — | 配置 + tool 参数 |
+| 配置 | `yaml` | — | 读 `config/settings.yaml` |
+| 测试 | `vitest` | — | 三层测试 |
+| 切分 | `@langchain/textsplitters` | 1.0.2 | 或自研 RecursiveCharacterTextSplitter |
+| 向量库 | `@lancedb/lancedb` | 0.42.1 | Node ≥22，peer `apache-arrow >=15 <22` |
+| SQLite | `better-sqlite3` | 13.2.0 | Node ≥22 |
+| PDF | `unpdf` | 3.1.0 | 文本抽取 |
+| 分词 | `@node-rs/jieba` | 2.0.4 | 中文分词（Rust 预编译） |
+| Rerank | `@huggingface/transformers` | 4.3.2 | 本地 ONNX cross-encoder |
+| LLM | `openai` | — | 兼容 OpenAI / Azure / Ollama / DeepSeek |
+| 日志 | `pino` | — | 结构化日志 |
+| 评估（可选） | `promptfoo` | 0.128.0 | ⚠️ 要求 Node ≥24.15（本机当前 v24.14.0） |
+
+## 6. 产出物
+
+- `src/` 各模块代码 + `tests/`（unit / integration / e2e）
+- `docs/INTERVIEW_QA.md`：每节课 3~5 个面试题 + 用自己的代码作答
+- 简历项目描述（TS 版）：最后一节课统一整理
+
