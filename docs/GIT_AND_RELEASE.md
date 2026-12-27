@@ -60,6 +60,9 @@
 
 **注意**：fine-grained token 需要在 Repository access 里选该仓库并给 `Contents: Read and write`，否则同样 403。
 
+**最终解决（2026-12-27）**：之前用的是 **fine-grained token（没有写权限）** → 换成 **Personal access token (classic)，Scopes 勾满 `repo`** 后 `git push` 成功。
+教训：给 git push 用的 PAT，classic + `repo` 最省事；fine-grained 必须逐个仓库点开 `Contents: Read and write`。
+
 ## 1. 推送方案 A：装 gh（推荐，交互最少）
 
 ```bash

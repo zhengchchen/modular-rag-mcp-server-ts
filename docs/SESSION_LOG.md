@@ -41,3 +41,16 @@
 - **文档**：`docs/lessons/lesson-00.md`（今日总结：原理 + **代码行号地图** + 面试题速览 + 延伸问答）、`docs/GIT_AND_RELEASE.md`（推送方案 + 打包运行 + commit 规范）。
 - **git / 远端**：`origin` → `https://github.com/zhengchchen/modular-rag-mcp-server-ts.git`（HTTPS；本机无 ssh key 且 22 端口被代理拦截，故不走 SSH）；仓库级 `user.email` 改为 `zhengchchen@users.noreply.github.com`；尚未 push（需 PAT 或 `brew install gh`）。
 - **提交规范（用户要求）**：类型用英文缩写（feat/fix/docs/chore…），描述用中文。
+
+### 推送链路打通（2026-12-27）
+
+- 踩坑 1：`Repository not found` → GitHub 上还没有仓库（网页建同名空仓库，**不勾 README/.gitignore/license**）。
+- 踩坑 2：`403 Permission to zhengchchen/modular-rag-mcp-server-ts.git denied to zhengchchen` → 用的是 **fine-grained token，没有写权限**；
+  换成 **classic PAT（Scopes 勾 `repo`）** 后 push 成功。排查步骤已写入 `docs/GIT_AND_RELEASE.md` 0.6 节。
+- 结果：本地 8 个 commit 已推到 `https://github.com/zhengchchen/modular-rag-mcp-server-ts`（public）。
+- 每次改完文档记得再 push 一次（本地领先远端时 GitHub 上看不到最新内容）。
+
+### 课 0 复习（同会话）
+
+- 复习方式：先「闭卷自测」8 题（概念 3 / 代码细节 3 / 场景 2），答完再对照 `docs/INTERVIEW_QA.md` 课 0 + `docs/lessons/lesson-00.md` 批改。
+- 当日可验证状态：`pnpm test` → 2 files / 9 passed；`pnpm typecheck` 通过；`pnpm build` → `dist/index.js`。
