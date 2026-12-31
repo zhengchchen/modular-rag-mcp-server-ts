@@ -74,3 +74,35 @@
 - **留下的骨架**：`src/{cli.ts,main.ts,core/settings.ts,observability/logger.ts}`、`tests/{unit/*.test.ts,fixtures/}`、`config/`、`docs/`、`.claude/skills/`。
 - **约定变更**：`AGENTS.md` §3 目录行 + `.clinerules` 增加「**目录按需新建**，不预建空目录、不用 `.gitkeep` 占位」，并记入 ADR。规划结构仍以 `05-architecture` / `DEV_SPEC.md` 5.2 为准。
 - **验证**：`pnpm test` 9 passed、`pnpm typecheck` 通过、`pnpm build` 正常（无代码引用被删目录；`tsconfig.json` 的 `scripts/**/*.ts` glob 匹配为空是允许的）。
+
+## 2026-12-30 · 会话 2：补齐 README + 课 1（MCP 最小 Server）
+
+### 先做的两件小事
+
+- **阶段 A 核对**：A1~A3 的验收标准全部满足；与 spec 字面清单相比只差 `README.md`（另两项「目录树 / tests/integration+e2e 不预建」是 ADR 主动选择）。
+- **补 `README.md`**（commit `7557433`）：定位 / 进度表 / 技术栈 / 快速开始 / 配置 / 「当前真实存在」的目录结构 / 文档导航 / 开发约定。只写已有内容，不提前写 MCP。
+
+### 课 1 交付（spec E1~E3，提交见 `docs/lessons/lesson-01.md`）
+
+- **依赖**：`pnpm add @modelcontextprotocol/sdk@1.32.3`（与 `LEARNING_PLAN.md` §5 记录一致；zod 4.6.7 自带 `z.toJSONSchema`）。
+- **新增代码**：
+  - `src/mcp_server/protocol_handler.ts`：错误码常量 / `ProtocolError` / `ToolResult` / `ToolDefinition` / `ProtocolHandler`（注册表、`listTools()`、`callTool()` 路由+zod 校验+错误码映射；内部异常不泄露堆栈）
+  - `src/mcp_server/server.ts`：`createMcpServer()`（SDK `Server(serverInfo,{capabilities})` + 两个 `setRequestHandler`）、`startStdioServer()`（`StdioServerTransport`）
+  - `src/mcp_server/tools/{index,query_knowledge_hub,list_collections,get_document_summary}.ts`：3 个工具（handler 均为**占位实现**，返回形状先固定）
+  - `src/main.ts` / `src/cli.ts`：banner 从 `console.log` 挪到 `console.error`；`main()` 变异步，`connect` stdio 后常驻
+- **测试**：`tests/unit/protocol-handler.test.ts`(10) + `tests/unit/mcp-tools.test.ts`(7) + `tests/e2e/mcp-client.test.ts`(7，SDK Client 握手 + 裸 JSON-RPC 校验 stdout 纯净 / -32601)。
+- **验证**：`pnpm typecheck` 0 错；`pnpm test` **5 files / 33 passed**；`pnpm build` → `dist/index.js` 14.5KB；手工喂 stdin 给 `node dist/index.js`：stdout 只有 initialize + tools/list 的 JSON-RPC，stderr 是 banner + 日志。
+
+### 关键结论
+
+- **SDK vs 我们的边界**：JSON-RPC 编解码 / initialize 应答 / `-32601` 交给 `@modelcontextprotocol/sdk`；`ProtocolHandler` 只管工具表、路由、校验、错误码映射（-32602 / -32603）。
+- **一份 zod schema 三用**：`z.infer` 类型、`safeParse` 校验、`z.toJSONSchema` 生成 `tools/list` 的 `inputSchema`（剥掉 `$schema`）。
+- **错误分两套**：协议级 → JSON-RPC error（Client reject）；业务级 → result + `isError: true`（LLM 能读到才可能自我修正）。
+- **占位也要给完整形状**：课 4 只替换 handler 内部，协议层与调用方零改动。
+- 两个类型坑：SDK 的 `CallToolResult` 带 index signature（要显式映射一层）；`client.callTool()` 返回联合类型（测试里要收窄）。
+- `vitest.config.ts` 加 `testTimeout/hookTimeout = 30s`（e2e 起子进程）。
+
+### 下一步
+
+- **课 2 · Libs 可插拔层（spec B1~B7）**：`BaseLLM/BaseEmbedding/BaseSplitter/BaseVectorStore/BaseReranker/BaseEvaluator` + 各自 Factory，配置驱动；用 Fake provider 验证工厂路由。
+- 待办提醒：本地领先远端若干 commit，需要时 `git push`；占位实现清单：`query_knowledge_hub`（课 4）、`list_collections`（E4）、`get_document_summary`（E5）。

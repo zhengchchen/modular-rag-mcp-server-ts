@@ -13,7 +13,7 @@
 | 课 | 主题 | DEV_SPEC 阶段 / 任务 | 状态 |
 |---|---|---|---|
 | 0 | 工程骨架 + Settings | 阶段 A（A1~A3）+ 打包 | ✅ |
-| 1 | MCP 最小 Server | 阶段 E（E1~E3） | ⬜ |
+| 1 | MCP 最小 Server | 阶段 E（E1~E3） | ✅ |
 | 2 | Libs 可插拔层 | 阶段 B（B1~B7） | ⬜ |
 | 3 | Ingestion 管线 | 阶段 C（C1~C14） | ⬜ |
 | 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ⬜ |
@@ -34,13 +34,14 @@
 
 ---
 
-### 课 1：MCP 最小 Server ⬜
+### 课 1：MCP 最小 Server ✅
 
 - **目标**：用 `@modelcontextprotocol/sdk` 起 stdio MCP Server，实现 `initialize` / `tools/list` / `tools/call`。
 - **对应**：DEV_SPEC E1（Server 入口 + Stdio 约束）、E2（协议解析与能力协商）、E3（tool：`query_knowledge_hub` 占位）。
-- **产出**：`src/mcp_server/server.ts`、`src/mcp_server/protocol_handler.ts`、`src/mcp_server/tools/*.ts`、`tests/e2e/mcp-client.test.ts`（子进程 JSON-RPC 或 SDK client）。
+- **产出**：`src/mcp_server/{protocol_handler,server}.ts`、`src/mcp_server/tools/{index,query_knowledge_hub,list_collections,get_document_summary}.ts`、`tests/unit/{protocol-handler,mcp-tools}.test.ts`、`tests/e2e/mcp-client.test.ts`；入口 `src/main.ts` + `src/cli.ts` 改为启动 stdio Server。
 - **验收**：`initialize` 返回 capabilities；`tools/list` 3 个工具；`tools/call` 返回规范 `content`；**stdout 只含 JSON-RPC（日志全在 stderr）**；启动 banner 从 stdout 移到 stderr。
 - **测试**：`pnpm test -- tests/e2e/mcp-client.test.ts`
+- **复盘**：`docs/lessons/lesson-01.md`、`docs/INTERVIEW_QA.md` 课 1（5 题）；`pnpm test` → 5 files / 33 passed
 
 ---
 

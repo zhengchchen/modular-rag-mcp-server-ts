@@ -10,8 +10,8 @@
 | 课 | 主题 | 状态 |
 |---|---|---|
 | 0 | 工程骨架 + Settings（对应 `DEV_SPEC.md` 阶段 A：A1~A3） | ✅ |
-| 1 | MCP 最小 Server（阶段 E：E1~E3） | ⬜ 下一课 |
-| 2 | Libs 可插拔层（阶段 B） | ⬜ |
+| 1 | MCP 最小 Server（阶段 E：E1~E3） | ✅ |
+| 2 | Libs 可插拔层（阶段 B） | ⬜ 下一课 |
 | 3 | Ingestion 管线（阶段 C） | ⬜ |
 | 4 | 检索链路 BM25 / RRF / Rerank（阶段 D） | ⬜ |
 | 5 | 可观测性 Trace（阶段 F） | ⬜ |
@@ -20,7 +20,8 @@
 | 8 | Agent Client（加分） | ⬜ |
 
 > 进度唯一事实来源：`LEARNING_PLAN.md` 第 7 节。
-> 现在 `pnpm dev` 只做「加载配置 → 打一行日志」，MCP Server 在**课 1** 落地。
+> 现在 `pnpm dev` / `pnpm start` 会以 **stdio MCP Server** 启动（stdout 留给 JSON-RPC，日志全在 stderr）；
+> 3 个工具（`query_knowledge_hub` / `list_collections` / `get_document_summary`）已注册，handler 仍是占位实现（检索链路由课 4 接通）。
 
 ## 技术栈
 
@@ -38,14 +39,15 @@
 
 ```bash
 pnpm install
-pnpm dev           # tsx src/cli.ts：加载 config/settings.yaml 并打印一行 JSON 日志
-pnpm test          # vitest run（当前 2 files / 9 tests passed）
+pnpm dev           # tsx src/cli.ts：启动 stdio MCP Server（由 MCP Client 拉起才有意义）
+pnpm test          # vitest run（当前 5 files / 33 tests passed）
 pnpm typecheck     # tsc --noEmit
 pnpm build         # tsup → dist/index.js
 pnpm start         # node dist/index.js
 ```
 
 可选：`pnpm link --global` 后可执行 `modular-rag-mcp`；`pnpm dev -- <settings.yaml 路径>` 可指定配置文件。
+在 MCP Client（如 Claude Desktop / VS Code Copilot）里配置启动命令 `modular-rag-mcp`（或 `node dist/index.js`）即可连接本 Server。
 
 ## 配置
 
@@ -53,7 +55,7 @@ pnpm start         # node dist/index.js
 
 - **fail-fast**：缺字段 / 非法值在启动时立刻抛 `SettingsError`，错误信息带字段路径（例如 `embedding`、`llm.provider`）。
 - **required vs default**：「选择类」（`provider` / `backend` / `persist_directory`）必须显式给；「调参类」（`rrf_k`、`top_k`、`chunk_size`）有默认值。
-- **日志一律 stderr**：stdout 要留给 MCP 的 JSON-RPC 消息（课 1 验证）。
+- **日志一律 stderr**：stdout 只留给 MCP 的 JSON-RPC 消息（课 1 起已生效，`tests/e2e/mcp-client.test.ts` 有用例守着）。
 
 ## 目录结构（当前真实存在）
 
@@ -64,10 +66,15 @@ config/
 src/
   core/settings.ts       # SettingsSchema + SettingsError + validateSettings + loadSettings
   observability/logger.ts # getLogger(level) → JSON Lines，写 stderr
-  main.ts                # 纯函数 main()：加载配置 → 打日志 → 返回退出码
+  mcp_server/
+    protocol_handler.ts  # 工具注册表 + callTool 路由/校验/错误码映射（-32602 / -32603）
+    server.ts            # SDK Server 接线 + StdioServerTransport
+    tools/               # query_knowledge_hub / list_collections / get_document_summary（占位 handler）
+  main.ts                # 纯函数 main()：加载配置 → 注册工具 → 启动 stdio Server
   cli.ts                 # 进程入口薄壳（接 argv / 设 exitCode）
 tests/
-  unit/                  # 单测（smoke-imports / config-loading）
+  unit/                  # 单测（smoke-imports / config-loading / protocol-handler / mcp-tools）
+  e2e/mcp-client.test.ts # 起子进程走真实 JSON-RPC：initialize / tools/list / tools/call
   fixtures/sample_documents/sample.md
 ```
 

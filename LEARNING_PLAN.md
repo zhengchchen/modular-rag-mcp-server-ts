@@ -109,7 +109,7 @@
 | 课 | 主题 | 状态 | 产出 | 复盘记录 |
 |---|---|---|---|---|
 | 0 | 工程骨架 + Settings | ✅ | `src/core/settings.ts`、`src/observability/logger.ts`、`src/main.ts`、`tests/unit/`（9 passed） | `docs/INTERVIEW_QA.md` 课 0（5 题） |
-| 1 | MCP 最小 Server | ⬜ | — | — |
+| 1 | MCP 最小 Server | ✅ | `src/mcp_server/{protocol_handler,server}.ts`、`src/mcp_server/tools/*`（3 个工具，handler 为占位）、`tests/unit/{protocol-handler,mcp-tools}.test.ts`、`tests/e2e/mcp-client.test.ts`（33 passed） | `docs/INTERVIEW_QA.md` 课 1（5 题）、`docs/lessons/lesson-01.md` |
 | 2 | Libs 可插拔层 | ⬜ | — | — |
 | 3 | Ingestion 管线 | ⬜ | — | — |
 | 4 | 检索链路（BM25 / RRF / Rerank） | ⬜ | — | — |

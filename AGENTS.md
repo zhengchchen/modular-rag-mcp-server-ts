@@ -23,9 +23,9 @@
 
 | 项 | 值 |
 |---|---|
-| 最近提交 | `git log --oneline -1`（课 0 代码提交 `293975a`；每课摘要见 `docs/SESSION_LOG.md`） |
-| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main） |
-| 下一课 | 课 1 · MCP 最小 Server（spec E1~E3） |
+| 最近提交 | `git log --oneline -1`（课 1 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
+| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server：initialize / tools/list / tools/call + 3 个占位工具） |
+| 下一课 | 课 2 · Libs 可插拔层（spec B1~B7） |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定

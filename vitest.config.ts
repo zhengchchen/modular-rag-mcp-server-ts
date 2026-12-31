@@ -12,5 +12,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // e2e（课 1 起）要起子进程：tsx 冷启动 + 一次 initialize 握手 ≈ 1~2s，默认 5s 不够
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });
