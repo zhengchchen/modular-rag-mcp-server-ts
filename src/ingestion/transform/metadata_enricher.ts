@@ -15,6 +15,7 @@
 import { z } from 'zod';
 
 import type { Settings } from '@/core/settings';
+import { tokenize } from '@/core/tokenizer';
 import type { TraceContext } from '@/core/trace/trace_context';
 import type { Chunk } from '@/core/types';
 import { BaseTransform } from '@/ingestion/transform/base_transform';
@@ -217,8 +218,6 @@ export async function createMetadataEnricher(
 
 const HEADING_RE = /^#{1,6}\s+(.+)$/m;
 const ALL_HEADINGS_RE = /^#{1,6}\s+(.+)$/gm;
-/** 中文分词用 Intl.Segmenter（C9 的 sparse_encoder 也会用它；先在这里把口径定下来） */
-const WORD_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'word' });
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -269,18 +268,17 @@ function ruleTags(chunk: Chunk, title: string): string[] {
   return normalizeTags([...headings, ...topWords(chunk.text, 3), title]);
 }
 
-/** 高频词：按出现次数降序，同频按首次出现顺序（稳定 → 结果可预测） */
+/**
+ * 高频词：按出现次数降序，同频按首次出现顺序（稳定 → 结果可预测）。
+ * 分词口径统一走 `core/tokenizer`（C6 提 tags / C9 稀疏编码 / 课 4 的 BM25 查询同一份规则，
+ * 免得「tags 里的词」和「能被检索到的词」是两套切法）。
+ */
 function topWords(text: string, limit: number): string[] {
   const counts = new Map<string, { count: number; first: number }>();
-  let position = 0;
-  for (const segment of WORD_SEGMENTER.segment(text)) {
-    position += 1;
-    if (segment.isWordLike !== true) continue;
-    const word = segment.segment.trim();
-    if (word.length < 2 || /^\d+$/.test(word)) continue;
-    const entry = counts.get(word);
+  for (const [position, token] of tokenize(text).entries()) {
+    const entry = counts.get(token);
     if (entry === undefined) {
-      counts.set(word, { count: 1, first: position });
+      counts.set(token, { count: 1, first: position });
     } else {
       entry.count += 1;
     }
