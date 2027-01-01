@@ -40,8 +40,8 @@ rerank:
   top_k: 5
 
 evaluation:
-  backends: [custom_metrics]    # custom_metrics | ragas | deepeval
-  metrics: [hit_rate, mrr, faithfulness]
+  backends: [custom_metrics]    # custom_metrics | ragas | deepeval（ragas / deepeval 属课 6 的 H1）
+  metrics: [hit_rate, mrr]      # faithfulness 等 LLM-as-judge 指标需要 ragas 后端（课 6）
 
 observability:
   log_level: INFO         # DEBUG | INFO | WARNING | ERROR
