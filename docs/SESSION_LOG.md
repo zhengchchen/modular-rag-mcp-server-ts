@@ -180,6 +180,7 @@
 | cross-encoder 真模型（联网下载） | `RUN_MODEL_TESTS=1 pnpm exec vitest run tests/integration/cross-encoder-model.test.ts` | ✅ 8.59s（q8 权重 24MB） |
 | cross-encoder 离线本地权重 | `RUN_MODEL_TESTS=1 CROSS_ENCODER_LOCAL_MODEL_PATH=./data/models ...` | ✅ **112ms**（权重已放 `data/models/Xenova/ms-marco-MiniLM-L-6-v2/`，`data/` 不入库） |
 | LLM rerank 真模型（deepseek） | `RUN_LLM_TESTS=1 pnpm exec vitest run tests/integration/llm-reranker-model.test.ts` | ✅ 3.15s / 1.9s（两次） |
+| Embedding 真机（硅基流动 `BAAI/bge-m3`，1024 维） | `RUN_EMBEDDING_TESTS=1 pnpm exec vitest run tests/integration/embedding-model.test.ts` | ✅ 494ms（3 条文本；语义相近 cosine 更近） |
 
 ### 关键结论（已写入 AGENTS.md ADR + INTERVIEW_QA 课 2 的 Q6~Q9）
 
@@ -193,6 +194,8 @@
 
 - LanceDB：维度不一致静默 pad null；读出的 `vector` 是 **Arrow `Vector`**（`expected array, received Vector`）；`interface` 无隐式索引签名（TS2345/TS2769 → 用 `type`）；`connect()` 会自动建目录（测试必须用 `os.tmpdir()`）。
 - transformers.js：**`pipeline('text-classification')` 不支持 `text_pair`**（读源码确认）→ 用 `AutoTokenizer` + `AutoModelForSequenceClassification`；模型名要 ONNX 仓库 `Xenova/...`；`env.remoteHost` **不读任何环境变量**（镜像必须显式设）；`dtype` 选项类型是字面量联合（先写 `string` 被 `TS2322` 打回）。
+- **Embedding 不是逐位确定的**：同一段文本隔一次再打（batch 从 3 变 1），`BAAI/bge-m3` 返回的向量元素级抖动约 3e-4（批次/服务端浮点顺序影响）。所以测试断言「**几乎同向**（cosine > 0.999）」而不是 `toEqual` —— 对检索来说同向就够；顺带说明「缓存 embedding 按内容哈希」时也别指望跨批次完全一致。
+- 第三方平台接入：`embedding.provider: openai` + **`base_url`**（如 `https://api.siliconflow.cn/v1`）即可用任意 OpenAI 兼容的 `/embeddings`（DeepSeek 没有 embedding 接口，所以换硅基流动的 `BAAI/bge-m3`）。
 - 网络：本机 `huggingface.co` 直连超时（DNS 通、TCP 不通）；`hf-mirror.com` 可达但 429；**开 TUN 后 curl 与 Node `fetch` 都通**（Node 默认不认 `HTTPS_PROXY`，代理模式需 `--use-env-proxy`）。
 - 真实凭据：填进 `settings.yaml` 后**4 处测试变红**（config-loading / llm-factory / embedding-factory / splitter-factory）——「读真实配置文件」的测试只能断言「按配置值路由/透传」，不能断言具体取值。
 - 提交安全：填了真 key 的 `config/settings.yaml` **从未提交**（每次只 `git add` 指定文件）；现在 key 在 gitignored 的 `settings.local.yaml`。

@@ -89,12 +89,14 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | 代码块保护用**占位符先藏后放**，并接受「含代码块的 chunk 超 chunk_size」 | `@langchain/textsplitters` JS 版 markdown 分隔符**不含 `"\n# "`** 且**无围栏意识**（实测）；补 `'\n# '` + 占位符，代价写成契约第 3 条的显式例外并有测试钉住 |
 | 2027-01-01 | **第三方库行为：先看安装版本的源码 + 最小实验，再采信文档/AI 结论** | 同一库 Python 与 JS 实现不同（Python 分隔符可是正则；JS 会转义成字面量） |
 | 2027-01-01 | 凭据与模板分离：`config/settings.yaml`（**模板**，入库）+ `config/settings.local.yaml`（**本地覆盖**，gitignore）；`loadSettings()` 深合并后统一 zod 校验（`{ withLocal: false }` 可关） | 真实 api_key 不该进版本库；且模板一改，「读真实配置」的测试会连带变红（踩过 3 处：config-loading / llm-factory / embedding-factory / splitter-factory）——这类测试只能断言「按配置值路由/透传」，不能断言具体取值 |
-| 2027-01-01 | 需要网络的测试一律**门控**：`describe.skipIf(!process.env.RUN_MODEL_TESTS)`（cross-encoder 真模型）/ `RUN_LLM_TESTS`（真 LLM rerank） | 默认 `pnpm test` 必须秒过、不联网、不花钱；真机验证单独跑 |
+| 2027-01-01 | 需要网络的测试一律**门控**：`describe.skipIf(!process.env.RUN_MODEL_TESTS)`（cross-encoder 真模型）/ `RUN_LLM_TESTS`（真 LLM rerank）/ `RUN_EMBEDDING_TESTS`（真 embedding） | 默认 `pnpm test` 必须秒过、不联网、不花钱；真机验证单独跑 |
 | 2027-01-01 | cross-encoder 默认 `dtype: 'q8'`（~23MB）+ 支持 `endpoint`（镜像）/ `localModelPath`（离线）；`HF_ENDPOINT` 也认 | 库默认 fp32 是 ~90MB；且 transformers.js 的 `env.remoteHost` **不读任何环境变量**，镜像必须显式设。本机已把权重放 `data/models/Xenova/ms-marco-MiniLM-L-6-v2/`（`data/` 忽略，不入库） |
 | 2027-01-01 | VectorStore 契约对外给 `distance` + `score` 两个字段，`scoreOf()` 只在基类换算；LanceDB 侧：`collection_name` = **表名**、metadata 存 **`metadata_json` 字符串列**、懒建表、`mergeInsert` 做幂等 upsert | 后端只能给距离；metadata 不定结构不锁 schema（代价：课 4 再加过滤）；LanceDB 只有 table 概念 |
 | 2027-01-01 | LanceDB **维度不一致静默 pad `null`** → 自己从 `table.schema()` 解析 `FixedSizeList[n]` 记住维度、写前拦截 | 实测往 3 维表写 2 维不报错、读回 `[1,0,null]`，等查询才炸太晚；有测试断言「报错 + count 不变」 |
 | 2027-01-01 | Reranker 工厂的注册表吃**上下文对象** `{cfg,llm,promptTemplate,scorer,…}`（不是 `cfg`）；Reranker **只排序不截断**；解析失败抛 `LibsError` | llm 后端跨配置段（要 `settings.llm` 造的 BaseLLM + prompt 文件），而 creator 只吃一个参数；回退与 `top_k` 截断属课 4 `CoreReranker`（D6） |
 | 2027-01-01 | Evaluator 用**批量签名** `evaluate(cases, options?)`；不支持的 metric 抛 `LibsError`；工厂 `createEvaluators()` 按 `evaluation.backends`（数组）返回数组、全有或全无 | hit_rate/MRR 是集合平均（聚合放 libs）；`faithfulness` 要 LLM-as-judge → 属 ragas/课 6；spec 的单条签名等价于 `evaluate([oneCase])` |
+| 2027-01-01 | 第三方 embedding 走 **`provider: openai` + `base_url`**（如硅基流动 `https://api.siliconflow.cn/v1`，模型 `BAAI/bge-m3`，1024 维）；`RUN_EMBEDDING_TESTS=1` 门控真机测试 | DeepSeek 官方**没有** embeddings 接口；本机没 ollama/docker；`openai_embedding` 的 `baseURL = cfg.base_url ?? 默认`，零改码接入 OpenAI 兼容平台 |
+| 2027-01-01 | embedding 真机测试断言「**几乎同向**（cosine > 0.999）」而不是 `toEqual` | 实测 bge-m3 同文本两次调用元素级抖动 ~3e-4（batch 3→1、服务端浮点顺序）；对检索来说同向就够 |
 
 ## 7. 环境注意
 

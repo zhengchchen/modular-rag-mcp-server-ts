@@ -77,6 +77,7 @@
   - `RUN_MODEL_TESTS=1 … cross-encoder-model.test.ts` → ✅ 8.59s（q8 权重 24MB，缓存于 `node_modules/@huggingface/transformers/.cache/`）
   - `RUN_MODEL_TESTS=1 CROSS_ENCODER_LOCAL_MODEL_PATH=./data/models …` → ✅ **112ms**（离线本地权重，权重已放 `data/models/Xenova/ms-marco-MiniLM-L-6-v2/`，`data/` 不入库）
   - `RUN_LLM_TESTS=1 … llm-reranker-model.test.ts` → ✅ 3.15s / 1.9s（deepseek，一次 chat）
+  - `RUN_EMBEDDING_TESTS=1 … embedding-model.test.ts` → ✅ 494ms（硅基流动 `BAAI/bge-m3`，1024 维；语义相近 cosine 更近）
 - 依赖：`openai@7.83.0`、`@langchain/textsplitters@1.0.2`（+ peer `@langchain/core@1.5.7`）、`@lancedb/lancedb@0.42.1`、`@huggingface/transformers@4.3.2`
 
 ---
