@@ -211,4 +211,51 @@
 
 ---
 
-<!-- 课 4 起，逐节追加 -->
+## 课 4 · 检索链路（BM25 / RRF / Rerank）✅
+
+> 已落地：D1 预处理 → D2 稠密 / D3 稀疏（Lucene 恒正 IDF + k1/b）→ D4 RRF → D5 并行编排（单路降级 + metadata 后置过滤）→ D6 精排（fallback）→ D7 `pnpm query`。**54 files / 710 tests passed**。
+
+**Q1：既然有了向量检索，为什么还要 BM25？两路结果怎么合？**
+
+- 一句话答案：**语义 vs 词面互补**；两路分数**量纲不可比**（cosine ∈ [0,1]，BM25 无上界），所以用 **RRF 只看排名**：`score(d) = Σ 1/(k + rank_i(d))`。
+- 结合代码：`src/core/query_engine/dense_retriever.ts`、`sparse_retriever.ts`、`fusion.ts`（`rrfFuse`，`k` 来自 `settings.retrieval.rrf_k` 默认 60）；两路输出必须同形状 → `RetrievalResult{chunk_id, score, text, metadata}`（`src/core/types.ts`）。
+- 追问 / 陷阱：
+  1. 为什么不加权求和原始分数？权重只能拍脑袋（BM25 12.1 vs 3.4 的差距含义与 cosine 0.90 vs 0.89 完全不同）；有测试钉住「改原始分数不改排序」。
+  2. 确定性：同分按 `chunk_id` 升序（用 `<`/`>` 码位比较，不用随语言变的 `localeCompare`）；同一路重复 id 只按最好名次计一次。
+  3. 真机数据：query 312ms，其中 `dense.embed` 290ms，本地 BM25（读索引 + 打分 + 取正文）合计 ~28ms。
+
+**Q2：BM25 的 `k1` 和 `b` 各管什么？为什么它们进配置而不是常量？**
+
+- 一句话答案：`k1` = 词频**饱和**速度（1.2~2.0），`b` = 长度归一强度（0~1，0.75）；调参是评估（课 6）的日常动作，写死常量等于「调参 = 发版」。
+- 结合代码：`src/core/query_engine/bm25_scorer.ts`（`bm25Score({tf, docLength, df, docCount, avgDocLength, k1, b})`，只收数字）；配置 `settings.retrieval.k1/b`（`tests/unit/retrieval-settings.test.ts`）。
+- 手算验证（测试钉死）：`tf=1, dl=avgdl` → 分数恰等于 idf；`tf 1→2` 比值 **1.375** = `2*2.2/(2+1.2)`（严格小于 2 → 饱和）；`dl=20, avgdl=10` 比值 `2.2/3.1 ≈ 0.71`；`b=0` 时长短 chunk 同分。
+- 陷阱：`tf=0 / df=0 / 空语料 / avgdl=0` 必须返回 0 而不是 `NaN`（`NaN` 混进排序会让顺序随机，是最难查的「偶发」bug）。
+
+**Q3：DEV_SPEC 的 IDF 公式会算出负数，你怎么处理？为什么改在打分侧？**
+
+- 一句话答案：换 **Lucene 恒正版** `ln(1 + (N−df+0.5)/(df+0.5))`，且**只改打分公式、不动索引格式**。
+- 为什么要改：spec 原式 `ln((N−df+0.5)/(df+0.5))` 在 `df > N/2` 时为负（3 个 chunk 里出现 2 次就是负的）→ 含这个词的 chunk 反而被扣分、排序反常；小语料里几乎必然发生。
+- 为什么改打分侧：索引格式是课 3 的契约（`tests/unit/bm25-indexer.test.ts` 把原式的确切数值与负值都钉住了），改索引要重建全部索引文件；改打分只读索引里的 `df` + `stats.doc_count` 即可。代价：索引里的 `idf` 字段**弃用**（注释 + ADR 记录）。
+- 追问：`SparseRetriever` 为什么还要 `vectorStore.getByIds`？倒排表**故意不存正文**（正文只有一份，在向量库里）；契约第 5 条「缺的 id 跳过不报错」正是为这里准备的；缺记录的 chunk 直接丢弃、不伪造空 text。
+
+**Q4：Dense 或 Sparse 有一路挂了，用户还能拿到结果吗？怎么实现？**
+
+- 一句话答案：能 —— 用 **`Promise.allSettled`** 而不是 `Promise.all`，把成功那一路的候选送去融合；**两路都失败才抛**（消息里带两侧错因）。
+- 结合代码：`src/core/query_engine/hybrid_search.ts` 的 `recallBothPaths`（失败路 warn 日志 + 丢路 = 降级）；`tests/integration/hybrid-search.test.ts` 里用「只会抛错的替身」（只实现 `retrieve`，靠 TS 结构化类型塞进去）验证两种降级 + 双失败。
+- 分层原则：**谁有备选方案，谁负责 catch** —— D2/D3 不吞异常，降级策略只在 D5。
+- 追问 / 陷阱：
+  1. 过滤**后置**（向量库/倒排表都没有 metadata 过滤能力），所以顺序必须是「融合 → 过滤 → 截断」（反了会在「滤掉第一名」时白给空结果，有测试钉住）；
+  2. 过滤语义：多键 AND、数组值 IN、`undefined/null` 视为无约束、metadata 缺键 = 不匹配、比较严格相等（`3` 不匹配 `'3'`）；
+  3. 没有 `collection` 就**跳过稀疏路**（不知道该读哪个 `{collection}.json`），只走语义路 + warn。
+
+**Q5：Rerank 后端挂了或超时，怎么保证用户拿到结果、又不掩盖故障？**
+
+- 一句话答案：**回退到融合顺序**，并显式返回 `{fallback: true, fallback_reason, backend}` + warn 日志 —— 不标记的话「线上后端挂了三天没人知道」。
+- 结合代码：`src/core/query_engine/reranker.ts`（`CoreReranker.rerank` 返回 `RerankOutcome`；`withTimeout` 给 promise 加闸门）；`tests/unit/reranker-fallback.test.ts`（抛错 / 超时 / 返回未知 id / `backend=none` / 空候选五种路径）。
+- 分工：`libs.reranker` **只排序不截断**（课 2 契约），`top_k` 截断归 `CoreReranker`（`settings.rerank.top_k`）。
+- 追问 / 陷阱：
+  1. 超时后底层请求**不会被取消**（没有 `signal` 参数），所以 `withTimeout` 里给迟到的 promise 挂 `catch`，避免 `unhandledRejection`；
+  2. 后端返回**候选集之外的 id** → 当异常并回退（不同源的结果不可信），不猜、不丢、不补；
+  3. 空候选 → 一次后端调用都不发（LLM 一分钱都不该花）；`D7` 的 `--no-rerank` 直接跳过精排，摘要里写 `rerank_backend: skipped`。
+
+<!-- 课 5 起，逐节追加 -->

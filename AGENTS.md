@@ -24,8 +24,8 @@
 | 项 | 值 |
 |---|---|
 | 最近提交 | `git log --oneline -1`（课 3 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
-| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** |
-| 下一课 | 课 4 · 检索链路（spec D1~D10：QueryProcessor → DenseRetriever / SparseRetriever（读 C11 的 BM25 索引）→ RRF 融合 → Hybrid + CoreReranker（fallback + trace）） |
+| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** → **课 4 ✅（检索链路 D1~D7：QueryProcessor / `RetrievalResult` + DenseRetriever / `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ SparseRetriever / `fusion`（RRF） / `hybrid_search`（并行 + 单路降级 + metadata 后置过滤）/ `CoreReranker`（fallback）/ `createQueryEngine` + `pnpm query` CLI）** |
+| 下一课 | 课 5 · 可观测性 Trace（spec F1~F2：`TraceContext` 落盘 `logs/traces.jsonl` + 双链路打点收口）+ 顺手把 `query_knowledge_hub` 的占位 handler 换成真链路 |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定
@@ -114,6 +114,15 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | **DeepSeek 也能当 vision 后端**：`vision.provider: openai` + `base_url: https://api.deepseek.com` + `model: deepseek-flash`（官方能力表里只有 flash 有 Vision，`deepseek-v4-pro` 不支持） | 官方是 OpenAI 兼容格式（`content` parts + `image_url` data URI），与 `libs/vision/openai_vision_llm.ts` 零改码兼容；省一把新 key |
 | 2027-01-01 | `vision.max_tokens` 用 DeepSeek 时**必须明显大于 512**（实测 2048 够）：默认思考模式会吃光输出预算 → `content` 空串 | 实测同一张图：512 打满 `completionTokens=512`、content 仅 85 字（有时直接空）；2048 → 680 tokens、149 字完整。空内容会被 C7 记成「Vision LLM 返回空内容」+ `has_unprocessed_images`（降级正确，不崩） |
 | 2027-01-01 | 门控测试里的图片夹具**必须能被服务端严格解码**：`tests/integration/vision-model.test.ts` 的 1×1 PNG 原串 IDAT 校验和错 → 被 DeepSeek 400 拒；已换成按规范现算的合法 PNG | 门控测试默认不跑，坏夹具能躺很久；`zlib.decompress` 报 `incorrect data check` 是这次的判据 |
+| 2027-01-01 | 课 4 D1：**不做停用词表**、**不抛「关键词为空」的错**、**filters 里数组要单独挡** | `minLength=2` + 丢纯数字已挡掉大部分噪声；词表要靠评估（课 6）支撑；`typeof [] === 'object'` 不挡会让「过滤静默失效」（比报错难查十倍） |
+| 2027-01-01 | BM25 打分用 **Lucene 恒正 IDF** `ln(1+(N−df+0.5)/(df+0.5))`，**只改打分侧不动索引格式**（C11 索引里的 `idf` 字段弃用） | spec 原式在 `df>N/2` 时为负（小语料几乎必然）→ 排序反常；索引格式是课 3 契约（测试钉着原式的确切数值与负值），改它要重建全部索引 |
+| 2027-01-01 | `settings.retrieval.k1=1.2` / `b=0.75` 进配置（带默认值，非必填） | 调参是课 6 评估的日常动作；它们是「调参」不是「选型」，所以给默认 |
+| 2027-01-01 | D5 过滤用 **chunk metadata 里的 `collection`**（切片 4.3 在 pipeline 盖戳，B 方案），并接受「chunk id 不含 collection → 同一文件跨集合会覆盖」的代价（测试写明） | dense 命中全表、sparse 只查单集合，没有这个字段就无从「按集合过滤」；改 id 会动课 3 的幂等语义 |
+| 2027-01-01 | 检索编排的**降级用 `Promise.allSettled`**；两路都失败才抛 `LibsError`（消息带两侧错因）；过滤顺序固定「融合 → 过滤 → 截断」 | `all` 是一崩全崩；过滤在截断之后会在「滤掉第一名」时白返空结果（有测试钉住） |
+| 2027-01-01 | `CoreReranker` 返回 **`RerankOutcome{results, fallback, fallback_reason?, backend}`** 而不是裸数组；**超时也算回退**（`timeoutMs` 是构造参数，settings 里暂无此字段）；`top_k` 截断在 core 层 | 不标记 fallback 等于故障隐形；LLM rerank 串在用户请求路径上，慢 30s 就是整个检索慢 30s；libs 契约是「只排序不截断」 |
+| 2027-01-01 | `fusion_algorithm` 只实现 `rrf`，出现其它值 **fail-fast 抛错**，不写没数据支撑的 `weighted_sum` | 没实现的分支静默降级 = 骗调用方；等课 6 有指标了再落地 |
+| 2027-01-01 | `pnpm query` 退出码 **0 有命中 / 1 检索失败或 0 命中 / 2 参数或配置错**；结果 JSON Lines 走 stdout、诊断走 stderr，`--verbose` 打 `TraceContext` | 与 C15 ingest 同一套语义；「0 命中」给 1 才能被脚本判断（stderr 同时提示先 `pnpm ingest`） |
+| 2027-01-01 | 查询链路装配放 `createQueryEngine(settings, deps)`（与 `createIngestionPipeline` 对称） | 「哪个配置造哪个对象」是领域知识，写在脚本里下一个调用方（MCP 工具 / 课 6 评估）就得抄一遍 |
 
 ## 7. 环境注意
 

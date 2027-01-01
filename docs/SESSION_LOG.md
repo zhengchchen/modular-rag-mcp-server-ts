@@ -284,3 +284,51 @@
 - 课 4 · 检索链路（D1~D10），并顺手定下 BM25 打分的 IDF 取舍（原式会为负）与 `k1`/`b` 默认值。
 - 可选：给 `OpenAIVisionLLM` 加「非思考模式」开关（提速度/省钱）；把本次真机流程做成门控 e2e（`RUN_INGEST_TESTS=1`）。
 
+## 2027-01-01 · 会话 7：课 4 检索链路（D1~D7）✅
+
+> 课 4 收口：`LEARNING_PLAN.md §7` 课 4 → ✅。测试从「49 files / 601 passed」长到 **「54 files（50 passed / 4 skipped）/ 710 tests（706 passed / 4 skipped）」**；`pnpm typecheck` 0 错。
+
+### 交付（9 个提交，全部先写失败测试）
+
+| 提交 | 内容 |
+|---|---|
+| `c508dc1` | 切片 1：**D1 QueryProcessor**（分词复用 `core/tokenizer`、去重保序、filters 规范化 + 数组单独挡） |
+| `04251e7` | 切片 2：`settings.retrieval.k1/b`（1.2 / 0.75）+ 模板 |
+| `77e1882` | 切片 3：pipeline **给 chunk metadata 盖 `collection`**（D5 按集合过滤的前提）+ 真实语料 `--force` 重 ingest |
+| `课 4 切片 4` | 切片 4：`RetrievalResult`（zod）+ **D2 DenseRetriever** |
+| `课 4 切片 5` | 切片 5：**D3** `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ `SparseRetriever`（`getByIds` 补正文） |
+| `1ccb13e` | 切片 6：**D4** `fusion.ts` RRF（只看排名 / k 可配 / 同分按 chunk_id） |
+| `f39152c` | 切片 7：**D5** `hybrid_search.ts`（`Promise.allSettled` 单路降级 + metadata 后置过滤） |
+| `5cfde30` | 切片 8：**D6** `CoreReranker`（top_k 截断 + 失败/超时回退 fusion 并标记 fallback） |
+| `ea956f6` | 切片 9：**D7** `scripts/query.ts`（`pnpm query`）+ `createQueryEngine` 装配 |
+
+### 关键结论（已写入 `AGENTS.md` ADR + `docs/INTERVIEW_QA.md` 课 4）
+
+1. **恒正 IDF 改在打分侧**：`ln(1 + (N−df+0.5)/(df+0.5))`，索引格式与课 3 契约完全不动（索引里的 `idf` 字段弃用）。
+2. **`collection` 盖进 chunk metadata**（B 方案）：否则 dense 全表命中、sparse 只查单集合，「按集合过滤」无从下手；代价是 chunk id 不含 collection（同文件跨集合会覆盖，测试里写明）。
+3. **降级用 `Promise.allSettled`**，`Promise.all` 是「一崩全崩」；两路都失败才抛错，消息里带两侧错因。
+4. **过滤必须「融合 → 过滤 → 截断」**：顺序反了会在「滤掉第一名」时白返空结果。
+5. **rerank 回退要显式标记**（`{fallback, fallback_reason, backend}`）：不标记等于故障隐形。
+6. **query CLI 退出码 0/1/2**：0 有命中 / 1 检索失败或 0 命中 / 2 参数或配置错（0 命中给 1 才能被脚本判断）。
+
+### 真机验收（`corpus` 集合：6 chunk / 769 BM25 词项）
+
+| 查询 | 退出码 | 耗时 | trace 要点 |
+|---|---|---|---|
+| `混合检索是怎么做的` | 0 | 312ms | `sparse.load 31ms`、`dense.embed 285ms`、`dense.query 20ms`、`rerank.rank 0ms`；`candidates=6`（稀疏路 0 命中，语料里没这些词） |
+| `Agent 上下文的六个层次 和 工具 分类` | 0 | 314ms | 多 `sparse.score keyword_count=5` + **`sparse.fetch id_count=3`** → 稀疏路真命中并回库取正文 |
+
+结论：**耗时几乎全在第三方 embedding（~290ms/次）**，本地 BM25（读索引 + 打分 + 取正文）合计 ~28ms → 「两路都要」在工程上是划算的。
+
+### 踩坑 / 被工具打回的地方
+
+- `TraceContext` 没有 `stages` 属性（只有 `toDict().stages`）：Reranker 的 trace 测试先红了再修（tsc 报 `TS2339`）。
+- `tsconfig` 开着 `noUncheckedIndexedAccess` → 下标访问是 `T | undefined`，融合/截断处要用 `?.` 与显式判空。
+- 终端回显把上下文吃光：后续统一把输出重定向到 `/tmp/*.txt` 再用读文件取结论，并在后台跑真机 / 全量测试（`nohup … &`），别在同一个前台命令里 `sleep`。
+
+### 下一步
+
+- **课 5 · 可观测性 Trace（F1~F2）**：`TraceContext` 落盘 `logs/traces.jsonl` + 两条链路打点收口（`trace_type=query` 已经在 D5/D6/D7 埋好，课 5 只换实现不换调用方）。
+- 顺手可做：把 `query_knowledge_hub` MCP 工具的占位 handler 换成真链路（`createQueryEngine` 已就绪）；`list_collections`（E4）/ `get_document_summary`（E5）。
+- 远端领先若干 commit，`git push` 由用户按需执行。
+

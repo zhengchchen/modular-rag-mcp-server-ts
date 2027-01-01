@@ -14,9 +14,9 @@
 |---|---|---|---|
 | 0 | 工程骨架 + Settings | 阶段 A（A1~A3）+ 打包 | ✅ |
 | 1 | MCP 最小 Server | 阶段 E（E1~E3） | ✅ |
-| 2 | Libs 可插拔层 | 阶段 B（B1~B7） | ⬜ |
-| 3 | Ingestion 管线 | 阶段 C（C1~C14） | ⬜ |
-| 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ⬜ |
+| 2 | Libs 可插拔层 | 阶段 B（B1~B7） | ✅ |
+| 3 | Ingestion 管线 | 阶段 C（C1~C14） | ✅ |
+| 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ✅ |
 | 5 | 可观测性 Trace | 阶段 F（F1~F2） | ⬜ |
 | 6 | 评估体系 | 阶段 H（H1~） | ⬜ |
 | 7 | Dashboard（React 轻量版，选做） | 阶段 G（G1~） | ⬜ |
@@ -67,7 +67,7 @@
 
 ---
 
-### 课 4：检索链路 ⬜
+### 课 4：检索链路 ✅
 
 - **目标**：**自研 BM25 查询打分**（分词复用 `core/tokenizer` 的 `Intl.Segmenter`）、Dense 检索、RRF、Hybrid 编排、Rerank fallback。
 - **对应**：DEV_SPEC D1~D10。
