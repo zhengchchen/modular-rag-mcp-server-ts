@@ -132,6 +132,19 @@ describe('B5 · RerankerFactory 三个后端', () => {
     expect(pending).toBeInstanceOf(Promise);
     await pending;
   });
+
+  it('deps 的 endpoint / localModelPath / dtype 透传给 CrossEncoderReranker', async () => {
+    const reranker = await createReranker(rerankerSettings({ backend: 'cross_encoder' }), {
+      endpoint: 'https://hf-mirror.com',
+      localModelPath: '/tmp/models',
+      dtype: 'fp32',
+    });
+
+    const crossEncoder = reranker as CrossEncoderReranker;
+    expect(crossEncoder.endpoint).toBe('https://hf-mirror.com');
+    expect(crossEncoder.localModelPath).toBe('/tmp/models');
+    expect(crossEncoder.dtype).toBe('fp32');
+  });
 });
 
 describe('B5 · RerankerFactory 的 prompt 模板', () => {

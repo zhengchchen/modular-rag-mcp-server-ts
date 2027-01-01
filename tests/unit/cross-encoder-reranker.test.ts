@@ -6,7 +6,13 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { CrossEncoderReranker, DEFAULT_CROSS_ENCODER_MODEL, sigmoid } from '@/libs/reranker/cross_encoder_reranker';
+import {
+  CrossEncoderReranker,
+  DEFAULT_CROSS_ENCODER_DTYPE,
+  DEFAULT_CROSS_ENCODER_MODEL,
+  resolveModelHost,
+  sigmoid,
+} from '@/libs/reranker/cross_encoder_reranker';
 
 import { runRerankerContract } from '../fixtures/reranker';
 
@@ -96,5 +102,54 @@ describe('B7.8 · CrossEncoderReranker', () => {
     expect(sigmoid(0)).toBe(0.5);
     expect(sigmoid(50)).toBeCloseTo(1, 6);
     expect(sigmoid(-50)).toBeCloseTo(0, 6);
+  });
+});
+
+describe('B7.8 · 模型来源配置（镜像 / 本地权重 / dtype）', () => {
+  it('resolveModelHost：都没设 → undefined（保持库默认 huggingface.co）', () => {
+    const before = process.env.HF_ENDPOINT;
+    delete process.env.HF_ENDPOINT;
+
+    expect(resolveModelHost()).toBeUndefined();
+
+    if (before !== undefined) {
+      process.env.HF_ENDPOINT = before;
+    }
+  });
+
+  it('resolveModelHost：自动补尾斜杠 / 去空白', () => {
+    expect(resolveModelHost('https://hf-mirror.com')).toBe('https://hf-mirror.com/');
+    expect(resolveModelHost('https://hf-mirror.com/')).toBe('https://hf-mirror.com/');
+    expect(resolveModelHost('  https://hf-mirror.com  ')).toBe('https://hf-mirror.com/');
+  });
+
+  it('resolveModelHost：endpoint 参数优先于环境变量 HF_ENDPOINT', () => {
+    const before = process.env.HF_ENDPOINT;
+    process.env.HF_ENDPOINT = 'https://env-mirror.example';
+
+    expect(resolveModelHost('https://param-mirror.example')).toBe('https://param-mirror.example/');
+    expect(resolveModelHost()).toBe('https://env-mirror.example/');
+
+    if (before === undefined) {
+      delete process.env.HF_ENDPOINT;
+    } else {
+      process.env.HF_ENDPOINT = before;
+    }
+  });
+
+  it('默认 dtype = q8（量化 ~23MB）；可传 fp32 覆盖', () => {
+    expect(DEFAULT_CROSS_ENCODER_DTYPE).toBe('q8');
+    expect(new CrossEncoderReranker().dtype).toBe('q8');
+    expect(new CrossEncoderReranker({ dtype: 'fp32' }).dtype).toBe('fp32');
+  });
+
+  it('endpoint / localModelPath 记在实例上（懒加载时才写进 transformers.js 的 env）', () => {
+    const reranker = new CrossEncoderReranker({
+      endpoint: 'https://hf-mirror.com',
+      localModelPath: '/tmp/models',
+    });
+
+    expect(reranker.endpoint).toBe('https://hf-mirror.com');
+    expect(reranker.localModelPath).toBe('/tmp/models');
   });
 });

@@ -23,6 +23,7 @@ import { ProviderRegistry } from '@/libs/provider_registry';
 import type { BaseReranker } from '@/libs/reranker/base_reranker';
 import {
   CrossEncoderReranker,
+  type CrossEncoderDtype,
   type CrossEncoderScorer,
 } from '@/libs/reranker/cross_encoder_reranker';
 import { LLMReranker } from '@/libs/reranker/llm_reranker';
@@ -37,6 +38,9 @@ export interface RerankerContext {
   readonly llm?: BaseLLM;
   readonly promptTemplate: string;
   readonly scorer?: CrossEncoderScorer;
+  readonly endpoint?: string;
+  readonly localModelPath?: string;
+  readonly dtype?: CrossEncoderDtype;
 }
 
 /** 调用方注入的依赖（测试用 Fake，生产可只传 llm） */
@@ -46,6 +50,12 @@ export interface RerankerDeps {
   readonly prompt?: string;
   /** 测试注入 cross-encoder 打分函数 */
   readonly scorer?: CrossEncoderScorer;
+  /** cross-encoder 模型镜像地址（如 https://hf-mirror.com）；不传则看 env.HF_ENDPOINT */
+  readonly endpoint?: string;
+  /** cross-encoder 本地权重目录（离线用，设了就不联网） */
+  readonly localModelPath?: string;
+  /** cross-encoder onnx 精度：默认 'q8'（~23MB），'fp32' 为 ~90MB */
+  readonly dtype?: CrossEncoderDtype;
 }
 
 export const DEFAULT_RERANK_PROMPT_PATH = resolve(process.cwd(), 'config/prompts/rerank.txt');
@@ -69,7 +79,13 @@ function buildLLMReranker(ctx: RerankerContext): LLMReranker {
 }
 
 function buildCrossEncoderReranker(ctx: RerankerContext): CrossEncoderReranker {
-  return new CrossEncoderReranker({ model: ctx.cfg.model, scorer: ctx.scorer });
+  return new CrossEncoderReranker({
+    model: ctx.cfg.model,
+    scorer: ctx.scorer,
+    endpoint: ctx.endpoint,
+    localModelPath: ctx.localModelPath,
+    dtype: ctx.dtype,
+  });
 }
 
 function loadPromptTemplate(): string {
@@ -96,5 +112,8 @@ export async function createReranker(
     llm: deps.llm,
     promptTemplate,
     scorer: deps.scorer,
+    endpoint: deps.endpoint,
+    localModelPath: deps.localModelPath,
+    dtype: deps.dtype,
   });
 }
