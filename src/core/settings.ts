@@ -37,6 +37,20 @@ const EmbeddingSettingsSchema = z.object({
   api_version: z.string().optional(),
 });
 
+/**
+ * Vision LLM 段（课 3 C7 ImageCaptioner 用）。
+ * **可选段**：不配 = 不做图片描述（`ingestion.image_captioning.enabled` 默认 false），
+ * 所以老配置不会因为新增这一段而报「缺字段」。
+ * provider 只枚举已实现的那一个（openai 兼容协议）；`base_url` 可以指向任何兼容网关。
+ */
+const VisionSettingsSchema = z.object({
+  provider: z.enum(['openai']),
+  model: z.string().min(1),
+  api_key: z.string().optional(),
+  base_url: z.url().optional(),
+  max_tokens: z.number().int().positive().default(512),
+});
+
 const VectorStoreSettingsSchema = z.object({
   backend: z.enum(['lancedb', 'chroma', 'qdrant', 'pinecone']),
   persist_directory: z.string().min(1),
@@ -89,6 +103,11 @@ const IngestionPathsSchema = z.object({
   image_db: z.string().min(1).default(DEFAULT_INGESTION_PATHS.image_db),
 });
 
+/**
+ * 图片描述总开关（课 3 C7）。默认关：Vision 是按图计费的，不该「装上就花钱」。
+ */
+export const DEFAULT_IMAGE_CAPTIONING = { enabled: false } as const;
+
 const IngestionSettingsSchema = z.object({
   chunk_size: z.number().int().positive().default(1000),
   chunk_overlap: z.number().int().nonnegative().default(200),
@@ -100,12 +119,17 @@ const IngestionSettingsSchema = z.object({
   metadata_enricher: z
     .object({ use_llm: z.boolean().default(false) })
     .default({ use_llm: false }),
+  image_captioning: z
+    .object({ enabled: z.boolean().default(DEFAULT_IMAGE_CAPTIONING.enabled) })
+    .default({ enabled: DEFAULT_IMAGE_CAPTIONING.enabled }),
   paths: IngestionPathsSchema.default(DEFAULT_INGESTION_PATHS),
 });
 
 export const SettingsSchema = z.object({
   llm: LlmSettingsSchema,
   embedding: EmbeddingSettingsSchema,
+  /** 可选：不配 vision 也能跑完整条摄取链（C7 默认关闭） */
+  vision: VisionSettingsSchema.optional(),
   vector_store: VectorStoreSettingsSchema,
   retrieval: RetrievalSettingsSchema,
   rerank: RerankSettingsSchema,

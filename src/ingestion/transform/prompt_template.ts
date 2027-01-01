@@ -18,8 +18,14 @@ export const TEXT_PLACEHOLDER = '{text}';
 export interface LoadPromptTemplateOptions {
   /** prompt 文件路径，例：config/prompts/chunk_refinement.txt */
   readonly path: string;
-  /** 文件读不到时用的内置模板（必须含 {text}） */
+  /** 文件读不到时用的内置模板（requirePlaceholder=true 时必须含 {text}） */
   readonly fallback: string;
+  /**
+   * 是否要求模板含 `{text}`（默认 true）。
+   * 为什么留开关：C5/C6 是把「文本」交给 LLM，模板必须有 {text}；
+   * 而 C7 图片描述的输入**是图不是文**，模板可以不写占位符（写了就用正文渲染）。
+   */
+  readonly requirePlaceholder?: boolean;
 }
 
 /** 模板必须能塞进文本，否则调用方拿到的永远是一段没有正文的指令 */
@@ -47,6 +53,7 @@ export function renderPrompt(template: string, text: string): string {
  */
 export async function loadPromptTemplate(options: LoadPromptTemplateOptions): Promise<string> {
   const logger = getLogger();
+  const requirePlaceholder = options.requirePlaceholder ?? true;
   let content: string;
   try {
     content = await readFile(options.path, 'utf8');
@@ -55,13 +62,17 @@ export async function loadPromptTemplate(options: LoadPromptTemplateOptions): Pr
       prompt_path: options.path,
       error: error instanceof Error ? error.message : String(error),
     });
-    assertTextPlaceholder(options.fallback, 'builtin fallback');
+    if (requirePlaceholder) {
+      assertTextPlaceholder(options.fallback, 'builtin fallback');
+    }
     return options.fallback;
   }
 
   if (content.trim() === '') {
     throw new LibsError(`prompt 文件是空的：${options.path}`);
   }
-  assertTextPlaceholder(content, options.path);
+  if (requirePlaceholder) {
+    assertTextPlaceholder(content, options.path);
+  }
   return content;
 }

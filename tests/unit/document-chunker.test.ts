@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_INGESTION_PATHS, type Settings } from '@/core/settings';
+import { DEFAULT_IMAGE_CAPTIONING, DEFAULT_INGESTION_PATHS, type Settings } from '@/core/settings';
 import { imagePlaceholder, parseChunk, type Document, type ImageRef } from '@/core/types';
 import { DocumentChunker, createDocumentChunker } from '@/ingestion/chunking/document_chunker';
 import { LibsError } from '@/libs/errors';
@@ -382,6 +382,7 @@ function ingestionSettings(overrides: Partial<SplitterSettings> = {}): SplitterS
     batch_size: 100,
     chunk_refiner: { use_llm: false },
     metadata_enricher: { use_llm: false },
+    image_captioning: DEFAULT_IMAGE_CAPTIONING, // 课 3 C7（切分用不到，类型要求补齐）
     paths: DEFAULT_INGESTION_PATHS,
     ...overrides,
   } satisfies Settings['ingestion'];

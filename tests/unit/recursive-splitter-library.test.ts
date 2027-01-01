@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_INGESTION_PATHS } from '@/core/settings';
+import { DEFAULT_IMAGE_CAPTIONING, DEFAULT_INGESTION_PATHS } from '@/core/settings';
 import { RecursiveSplitter } from '@/libs/splitter/recursive_splitter';
 import type { SplitterSettings } from '@/libs/splitter/splitter_factory';
 
@@ -25,6 +25,7 @@ function splitterSettings(overrides: Partial<SplitterSettings> = {}): SplitterSe
     batch_size: 100,
     chunk_refiner: { use_llm: false },
     metadata_enricher: { use_llm: false },
+    image_captioning: DEFAULT_IMAGE_CAPTIONING, // 课 3 C7（切分用不到，类型要求补齐）
     paths: DEFAULT_INGESTION_PATHS, // 课 3 新增的落盘路径（切分本身用不到，但类型要求补齐）
     ...overrides,
   };

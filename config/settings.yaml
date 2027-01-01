@@ -22,6 +22,14 @@ embedding:
   provider: openai        # azure | openai | ollama
   model: text-embedding-3-small
 
+# Vision LLM（图片描述用，课 3 C7）。**可选段**：删掉它也不影响摄取，
+# ingestion.image_captioning.enabled 默认 false —— 打开前请先填 api_key（按图计费）
+vision:
+  provider: openai        # openai（本课只实现 OpenAI 兼容协议，base_url 可指向兼容网关）
+  model: gpt-4o-mini
+  api_key: YOUR_API_KEY_HERE
+  max_tokens: 512
+
 vector_store:
   backend: lancedb        # lancedb | chroma | qdrant | pinecone
   persist_directory: ./data/db/lancedb
@@ -58,6 +66,8 @@ ingestion:
     use_llm: false
   metadata_enricher:
     use_llm: false
+  image_captioning:
+    enabled: false        # 打开前先配好 vision 段；关着时只打 has_unprocessed_images 标记
   paths:                          # 摄取产物落盘位置（课 3；目录由代码按需创建）
     images_dir: ./data/images
     bm25_dir: ./data/db/bm25
