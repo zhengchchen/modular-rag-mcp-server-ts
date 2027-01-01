@@ -70,6 +70,25 @@ const ObservabilitySettingsSchema = z.object({
   structured_logging: z.boolean().default(true),
 });
 
+/**
+ * 摄取产物落盘位置（课 3 C2/C11/C13）。
+ * 集中成一段是为了让测试能把所有路径指到 tmp 目录，不写仓库的 `data/`
+ * （同 vector_store.persist_directory 的思路）。
+ */
+export const DEFAULT_INGESTION_PATHS = {
+  images_dir: './data/images',
+  bm25_dir: './data/db/bm25',
+  integrity_db: './data/db/ingestion_history.db',
+  image_db: './data/db/image_index.db',
+} as const;
+
+const IngestionPathsSchema = z.object({
+  images_dir: z.string().min(1).default(DEFAULT_INGESTION_PATHS.images_dir),
+  bm25_dir: z.string().min(1).default(DEFAULT_INGESTION_PATHS.bm25_dir),
+  integrity_db: z.string().min(1).default(DEFAULT_INGESTION_PATHS.integrity_db),
+  image_db: z.string().min(1).default(DEFAULT_INGESTION_PATHS.image_db),
+});
+
 const IngestionSettingsSchema = z.object({
   chunk_size: z.number().int().positive().default(1000),
   chunk_overlap: z.number().int().nonnegative().default(200),
@@ -81,6 +100,7 @@ const IngestionSettingsSchema = z.object({
   metadata_enricher: z
     .object({ use_llm: z.boolean().default(false) })
     .default({ use_llm: false }),
+  paths: IngestionPathsSchema.default(DEFAULT_INGESTION_PATHS),
 });
 
 export const SettingsSchema = z.object({
