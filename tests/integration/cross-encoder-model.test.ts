@@ -6,10 +6,14 @@
  *    不能挂在默认 `pnpm test` 里拖慢或打断别人；
  *  - 默认单测走**注入 scorer**（tests/unit/cross-encoder-reranker.test.ts），零模型零网络。
  *
- * 跑法：
+ * 跑法（三种，任选其一）：
+ *   # 1) 能直连 Hugging Face（有梯子/TUN）
  *   RUN_MODEL_TESTS=1 pnpm exec vitest run tests/integration/cross-encoder-model.test.ts
- *   # 直连不通时用镜像：RUN_MODEL_TESTS=1 HF_ENDPOINT=https://hf-mirror.com pnpm exec vitest run ...
- *   # 已有本地权重：RUN_MODEL_TESTS=1 CROSS_ENCODER_LOCAL_MODEL_PATH=/path/to/models pnpm exec vitest run ...
+ *   # 2) 用镜像（HF 直连不通）
+ *   RUN_MODEL_TESTS=1 HF_ENDPOINT=https://hf-mirror.com pnpm exec vitest run tests/integration/cross-encoder-model.test.ts
+ *   # 3) 完全离线：本仓库已把 q8 权重（23MB，data/ 不入库）放在
+ *   #    data/models/Xenova/ms-marco-MiniLM-L-6-v2/，直接指过去即可（实测 112ms 通过）
+ *   RUN_MODEL_TESTS=1 CROSS_ENCODER_LOCAL_MODEL_PATH=./data/models pnpm exec vitest run tests/integration/cross-encoder-model.test.ts
  *
  * 干的活：给 3 条候选（1 条对题、2 条跑题）打分，断言**对题的那条排第一**。
  */
