@@ -204,3 +204,44 @@
 
 - **课 3 · Ingestion 管线（spec C1~C14）**：`core/types.ts`（Document/Chunk/ChunkRecord）→ SHA256 幂等 → Loader（`unpdf`）→ DocumentChunker（调 libs splitter）→ Transform（ChunkRefiner / MetadataEnricher）→ ImageCaptioner（B8/B9 Vision LLM，spec 归在这里）→ DenseEncoder / SparseEncoder → BM25Indexer → VectorUpserter（调 libs vector_store）→ Pipeline 编排 + `scripts/ingest`。
 - 提醒：`data/` 已被 gitignore（含 `data/models/` 的 cross-encoder 权重）；`config/settings.local.yaml` 也已被忽略。
+
+## 2027-01-01 · 会话 5：课 3 Ingestion 管线（C1~C15）—— 全落地 ✅
+
+> 课 3 收口：`LEARNING_PLAN.md §7` 课 3 → ✅。测试从课 2 的「26 files / 286 tests」长到 **「49 files（45 passed / 4 skipped） / 605 tests（601 passed / 4 skipped）」**；`pnpm typecheck` 0 错。
+
+### 交付（9 个提交）
+
+| 提交 | 内容 |
+|---|---|
+| `34fe11f` | 切片 1：**C1** `core/types.ts`（Document / Chunk / ChunkRecord + `[IMAGE: id]` 占位符四处共用）+ `core/trace/trace_context.ts`（最小兼容层，课 5 只换实现） |
+| `c0ab360` | 切片 2：**C2** `libs/sqlite.ts`（`node:sqlite` + WAL + busy_timeout）+ `file_integrity.ts`（SHA256 幂等，主键 `(file_hash, collection)`）+ `ingestion.paths` 配置段 |
+| `478595f` | 切片 3：**C3** `BaseLoader`（共享 `readSource`/`titleOf`）+ `PdfLoader`（`unpdf`，图片落盘 + 占位符追加页尾 + 抽取失败降级）+ `TextLoader` + 按**扩展名**选型的 loader 工厂 |
+| `db2fe64` | 切片 4：**C4** `document_chunker.ts`（`{doc_id}_{index:04d}_{hash8}` id / 元数据继承 / 图片按占位符分发 / offset 定位带 overlap 回退） |
+| `ae9b0f7` | 切片 5：**C5+C6** `BaseTransform`（数量顺序不变 + 单块异常隔离）+ `ChunkRefiner`（规则去噪 → 可选 LLM）+ `MetadataEnricher`（title/summary/tags，规则兜底 → LLM）+ `prompt_template` + `libs/json_output` + 3 个 prompt 模板 |
+| `992005f` | 切片 6：**C7** `ImageCaptioner` + `libs/vision/`（`BaseVisionLLM` / `OpenAICompatibleVisionLLM` / 工厂）+ `settings.vision` 可选段 |
+| `c5ef50b` | 切片 7：**C8/C9/C10** `core/tokenizer.ts`（`Intl.Segmenter`，C6 的 tags 与 C9 共用一份口径）+ `dense_encoder`（`embeddingTextOf` 剥占位符）+ `sparse_encoder`（只给 tf + doc_length，**不归一化**）+ `batch_processor`（`splitBatches` 纯函数 + 两路编码汇合 + 每批 trace） |
+| `5c65473` | 切片 8：**C11/C12/C13** `BM25Indexer`（倒排索引 `{idf,df,postings}`，tmp+rename 原子写，upsert 摘旧后**整体重算**）+ `VectorUpserter`（复用 `chunk.id`，metadata 压平，先转换再写）+ `SQLiteImageStorage`（`image_index` 表 + 两索引 + WAL，只登记不写字节）+ `assertCollectionName` 防路径穿越 |
+| `387dd15` | 切片 9：**C14/C15** `ingestion/pipeline.ts`（六阶段编排 + 幂等前置 + `IngestionError{stage}` + `markFailed`/最后才 `markSuccess` + `createIngestionPipeline` 按需造客户端）+ `scripts/ingest.ts`（`runIngestCli` 可注入、退出码 0/1/2、`pnpm ingest`）+ 集成/e2e 27 条 |
+| 本次 | 切片 10：课 3 收口复盘（`LEARNING_PLAN` / QA 6 题 / 本日志 / `lesson-03.md` / AGENTS §2 / `06-schedule.md`） |
+
+### 关键结论（已写入 AGENTS.md §6 ADR + INTERVIEW_QA 课 3）
+
+1. **幂等在前，钱在后**：`(file_hash, collection)` 双键；`shouldSkip` 只在 success 时为真；跳过必须发生在编码之前（测试断言 embedding 调用数不涨）；`skipped` 的 `chunk_count` 读历史。
+2. **id 决定一切**：chunk id 含内容哈希 → 同内容可幂等覆盖；内容一改 id 变 → 旧块成孤儿（v1 不清理，钩子 `removeByChunkIds`/`deleteByDocHash` 已备好）。
+3. **两路编码的分工**：Sparse 只产 tf + doc_length（语料级 N/df/avgdl 归 `BM25Indexer`）；Dense 用剥掉占位符的文本。
+4. **失败可重试**：阶段失败 `markFailed` + `IngestionError{stage}`；`markSuccess` 放最后（否则失败会被永久跳过）。
+5. **图片是「占位符 + metadata」两张皮**：字节由 loader 写盘 → chunker 按占位符分发 → captioner 读图生描述 → ImageStorage 只登记。
+
+### 踩坑
+
+- **zod 4.6.7 的 `z.record` 会静默丢掉 `__proto__` 键**（内部赋值触发原型 setter）：`{"__proto__":1}` parse 后 `keys === []`。BM25 索引的 `terms` 校验因此绕开 `z.record`，改 `Object.entries` + `Object.fromEntries`（后者走 `CreateDataProperty`，保留自有 `__proto__`）—— 先写 probe 脚本测出来的，没靠猜。
+- **`node:sqlite` 的 `.all()` 返回 `Record<string, SQLOutputValue>[]`**：直接 `as ImageIndexRow[]` 被 `TS2352` 打回，需 `as unknown as`。
+- **IDF 会变负**：`ln((N−df+0.5)/(df+0.5))` 在 `df > N/2` 时是负数（小语料几乎全负）。照 spec 实现 + 测试同时钉住「确切数值」和「负值」，把取舍写进 ADR（课 4 打分若要恒正再换 Lucene 版）。
+- **手写 PDF 夹具的 `stream` 关键字后必须跟 EOL**，否则 pdfjs 把流当普通字典（`XObject should be a stream`）。
+- `@langchain/textsplitters` JS 版 markdown 分隔符**不含 `'\n# '`** 且**无围栏意识**（课 2 已踩，课 3 的 splitter 沿用了补丁）；代码块保护用「占位符先藏后放」，代价是含代码块的 chunk 会超 `chunk_size`（契约显式例外 + 测试钉住）。
+- 终端：Cline 的 `run_commands` 在长命令后会重放整屏 scrollback（输出被截断且噪），所以课 3 全程「脚本 + 重定向到 `/tmp/cline_*.txt` 再读」的模式。
+
+### 下一步
+
+- **课 4 · 检索链路（spec D1~D10）**：`QueryProcessor`（关键词 + filters）→ `DenseRetriever`（`VectorStore.query` + `embedding`）→ `SparseRetriever`（读 `{bm25_dir}/{collection}.json` 打分，`getByIds` 补 text/metadata）→ `RRFRanker` 融合 → `HybridSearch`（任一路失败降级）→ `CoreReranker`（fallback + trace，D6）。
+- 课前要确认的一件事：**BM25 打分用哪个 IDF**（spec 原式会为负 → 排序可能反常），以及打分公式里的 `k1` / `b` 取值（spec §3.x 有写）。

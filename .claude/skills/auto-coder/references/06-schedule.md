@@ -56,21 +56,22 @@
 
 ---
 
-### 课 3：Ingestion 管线 ⬜
+### 课 3：Ingestion 管线 ✅
 
 - **目标**：PDF → Markdown（`unpdf`）→ Chunk → Transform → Embedding → Upsert；SHA256 幂等跳过；SQLite 历史。
-- **对应**：DEV_SPEC C1~C14。
-- **产出**：`src/core/types.ts`（Document/Chunk/ChunkRecord）、`src/ingestion/**`、`src/libs/loader/**`、`tests/{unit,integration,e2e}` 相关用例。
+- **对应**：DEV_SPEC C1~C15（含 CLI）。
+- **产出**：`src/core/types.ts`（Document/Chunk/ChunkRecord）、`src/core/tokenizer.ts`、`src/core/trace/trace_context.ts`、`src/libs/{sqlite,json_output}.ts`、`src/libs/loader/**`、`src/libs/vision/**`、`src/ingestion/{chunking,transform,embedding,storage}/**`、`src/ingestion/pipeline.ts`、`scripts/ingest.ts`（`pnpm ingest`）、`tests/{unit,integration,e2e}` 相关用例。
 - **验收**：样例文档可 ingest；**重复运行第二次跳过**；chunk id 稳定（同内容同 id）；向量库/LanceDB 有产物。
-- **测试**：`pnpm test -- tests/e2e/ingestion.test.ts`
+- **测试**：`pnpm test -- tests/e2e/data-ingestion.test.ts`（+ `tests/integration/ingestion-pipeline.test.ts`）
+- **进度（2027-01-01，完成）**：切片 1~10 全部完成 —— C1 types+trace、C2 sqlite+完整性幂等、C3 loader（unpdf/文本/图片落盘）、C4 chunker、C5/C6 transform、C7 ImageCaptioner+libs/vision、C8/C9/C10 编码三件套、C11 BM25Indexer、C12 VectorUpserter、C13 ImageStorage、C14 pipeline、C15 `scripts/ingest.ts`。`pnpm test` **49 files（45 passed / 4 skipped）/ 605 tests（601 passed / 4 skipped）**；`typecheck` 0 错。提交 `34fe11f`→`387dd15`（+收口）。复盘：`docs/lessons/lesson-03.md`、`docs/INTERVIEW_QA.md` 课 3（6 题）。
 
 ---
 
 ### 课 4：检索链路 ⬜
 
-- **目标**：**自研 BM25**（中文分词用 `@node-rs/jieba` 或 `Intl.Segmenter`）、Dense 检索、RRF、Hybrid 编排、Rerank fallback。
-- **对应**：DEV_SPEC D1~D7。
-- **产出**：`src/core/query_engine/{query_processor,dense_retriever,sparse_retriever,fusion,hybrid_search,reranker}.ts`、`src/ingestion/storage/bm25_indexer.ts`、对应单测/集成测试。
+- **目标**：**自研 BM25 查询打分**（分词复用 `core/tokenizer` 的 `Intl.Segmenter`）、Dense 检索、RRF、Hybrid 编排、Rerank fallback。
+- **对应**：DEV_SPEC D1~D10。
+- **产出**：`src/core/query_engine/{query_processor,dense_retriever,sparse_retriever,fusion,hybrid_search,reranker}.ts`、对应单测/集成测试（`src/ingestion/storage/bm25_indexer.ts` **已在课 3 落地**，课 4 只消费它的 `load()`）。
 - **验收**：fixture 语料上 BM25 命中预期 chunk；RRF 输出确定性；任一路失败可降级到单路；Rerank 异常自动 fallback 且标记 `fallback`。
 - **测试**：`pnpm test -- tests/unit/fusion-rrf.test.ts` + `tests/integration/hybrid-search.test.ts`
 

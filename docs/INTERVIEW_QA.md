@@ -81,7 +81,7 @@
 
 ---
 
-## 课 2 · Libs 可插拔层（🔶 进行中）
+## 课 2 · Libs 可插拔层 ✅
 
 > 已落地：`ProviderRegistry` 骨架 + LLM（4 provider）+ Embedding（3 provider）+ Splitter（recursive）+ **VectorStore（lancedb）+ Reranker（none / llm / cross_encoder）+ Evaluator（custom_metrics）** —— B1~B7 全完成。
 
@@ -164,4 +164,51 @@
 
 ---
 
-<!-- 课 3 起，逐节追加 -->
+## 课 3 · Ingestion 管线（C1~C15）✅
+
+> 一句话链路：`integrity（SHA256 幂等）→ load（unpdf / 文本）→ split（chunker）→ transform（去噪 → 元数据 → 图片描述）→ encode（dense + sparse 分批）→ store（向量库 / BM25 / 图片登记）→ markSuccess`，入口 `pnpm ingest --collection docs --path docs/`。
+
+**Q1：重复摄取怎么做到「不花第二次钱」？幂等键为什么是 `(file_hash, collection)`？跳过必须放在哪一步？**
+
+- 一句话答案：**SHA256 当文件身份证**，`(file_hash, collection)` 当主键；算完指纹就判断能不能 skip，**必须在编码之前**（embedding 按 token 计费）。
+- 结合代码：`src/libs/loader/file_integrity.ts` 的 `ingestion_history` 表 `PRIMARY KEY (file_hash, collection)` + `shouldSkip()`（**只在 `status === 'success'` 时为真**）+ `markSuccess/markFailed`；`src/ingestion/pipeline.ts` 的 `ingest()` 第一步就是算 hash + skip，`skipped` 时 `chunk_count` **从历史里读**（不是 0）。
+- 为什么主键要带 collection：spec 原文只写 hash，但那样「同一份文件进两个集合」时第二个集合会被误判成已处理 —— 集合是检索边界，必须进主键。
+- 追问 / 陷阱：失败绝不能记成 success（否则这份文件被永久拉黑）；实测断言 `embedding.calls.length` 在第二次运行后**一个都没涨**。
+
+**Q2：chunk id 怎么生成？为什么它既是幂等 upsert 的主键，又是「文档变了会留孤儿」的根源？metadata 为什么还要压平？**
+
+- 一句话答案：id = `{doc_id}_{index:04d}_{sha256(text)[:8]}`（同内容同 id 才能幂等覆盖）；也正因为**含内容哈希**，正文一改 id 就变 → 旧块成为孤儿。
+- 结合代码：`src/ingestion/chunking/document_chunker.ts` 的 `generateChunkId()`；`src/ingestion/storage/vector_upserter.ts` 直接复用 `chunk.id`（spec 原稿还要再 hash 一次，AGENTS.md ADR 决定不复用马甲）；`pipeline.ts` **v1 不做孤儿清理**（清理要「按 source_path 反查旧 id」，而 `BaseVectorStore` 只有按 id 查；`removeByChunkIds` / `deleteByDocHash` 钩子已备好）。
+- metadata 压平：VectorStore 的 metadata 只吃标量（课 2 契约），而 `Chunk.metadata` 是任意 JSON（`images` 是数组）→ 规则：标量同名保留 / 非标量转 `{key}_json` / `undefined` 跳过；**先全部转换再写**（不留「半成功」的库）。
+- 追问 / 陷阱：**幂等 ≠ 去重**（同 id 是覆盖，不同 id 是新增）；`{key}_json` 的代价是课 4 想按 metadata 过滤得自己 `JSON.parse`。
+
+**Q3：图片是怎么进 RAG 链路的？为什么用「占位符 + metadata」两张皮，而不是把图片塞进文本？**
+
+- 一句话答案：文本里插 `[IMAGE: id]` 占位符（让检索结果**看得见**这里有图），metadata 里记图片的落盘路径与原文位置（让程序**找得到**这张图）；图片二进制进不了 embedding 输入。
+- 结合代码：占位符与正则在 `src/core/types.ts`（`IMAGE_PLACEHOLDER_RE` / `extractImageIds` / `stripImagePlaceholders`，四处共用一份）；`src/libs/loader/pdf_loader.ts` 把占位符追加在该页文本末尾并记**真实** `text_offset/length`，图片字节写到 `images_dir/{collection}/{id}.png`，抽取失败只 warn（不阻塞文本解析）；`document_chunker.ts` 的 `inheritMetadata()` **按占位符分发**本块真正引用的 `images`（绝不整体继承，否则 C7 分不清图在哪一段）；`image_captioner.ts` 按 path 读图 → Vision → 写回 chunk；`image_storage.ts` **只登记** `image_id → path/collection/doc_hash/page_num`（字节早由 loader 写好了）。
+- 追问 / 陷阱：`image_captioning.enabled: false` 时**不读 prompt、不需要 vision 客户端**（默认路径零成本）；Sparse 编码的分词默认会**剥掉占位符**（否则 `IMAGE` 变成高频噪声词）；`collection` 名要先过 `assertCollectionName`（它会被拼进文件路径）。
+
+**Q4：BM25 索引里到底存什么？为什么 `SparseEncoder` 只能给 tf + doc_length？IDF 为什么会出现负数？**
+
+- 一句话答案：编码期一次只看一块 chunk，而 **N / df / avgdl 是语料级量**；所以 C9 只产 `{terms: tf, doc_length}`（且**不做归一化**，否则 BM25 的长度归一化就坏了），C11 拿到整批编码后重算一切。
+- 结合代码：`src/ingestion/embedding/sparse_encoder.ts`；`src/ingestion/storage/bm25_indexer.ts` —— 落盘 `{bm25_dir}/{collection}.json`，`terms[term] = {idf, df, postings:[{chunk_id, tf, doc_length}]}`，`bm25Idf(N,df) = ln((N-df+0.5)/(df+0.5))`；`upsert` = 先按 `chunk_id` 摘旧 postings → 再加新 → **整体重算**（不维护增量计数器）；`load` 缺失返回 null、坏 JSON / 结构不对抛 `LibsError`。
+- 追问 / 陷阱（两个都很能打）：
+  1. **`df > N/2` 时 IDF 为负**（3 篇文档里出现 2 次就是负的）—— spec 原式的已知现象，测试把确切数值与「负值」都钉住；课 4 打分若需恒正再换 Lucene 版 `ln(1+…)`（改的是打分，不是索引格式）。
+  2. **实测 zod 4.6.7 的 `z.record` 会把 `{"__proto__": 1}` 的键静默丢掉**（内部赋值触发原型 setter），而代码文档里真会有这个词 → 校验 `terms` 时绕开 `z.record`，用 `Object.entries` 读 + `Object.fromEntries` 重建（`fromEntries` 走 `CreateDataProperty`，能保留自有 `__proto__`）。
+
+**Q5：摄取中途失败怎么定位？为什么异常要带 `stage`？为什么 `markSuccess` 必须放在最后？**
+
+- 一句话答案：每个阶段包一层模板方法，失败就「日志 + trace 留痕 + `markFailed` + 抛 `IngestionError{stage}`」；**只有全部成功才记 success** —— 因为 `shouldSkip` 只在 success 时为真，记早了会让「失败」变成「以后永远跳过」。
+- 结合代码：`src/ingestion/pipeline.ts` 的 `stage()`（五件套）；`IngestionError` 带 `stage: 'load'|'split'|'transform'|'encode'|'store'`；`scripts/ingest.ts` 把 stage 打在错误行上「失败（阶段 load）：…」；`trace` 里还有 `ingestion.failed`（含 stage 与 error）。
+- 追问 / 陷阱：测试分别构造 `load`（loader 抛错）与 `encode`（embedding 503）两种失败，断言 `stage` 不同、且第二次运行**不会被跳过**（会重试）；`markFailed` 会把 `chunk_count` 清成 null（别留旧数字误导人）。
+
+**Q6：CLI 怎么做到「命令行能真跑」又「测试不联网、不花钱」？退出码怎么设计？**
+
+- 一句话答案：把逻辑放在**返回退出码的函数**里（`runIngestCli(argv, deps)`），只在模块底部判断「是不是被直接执行」；e2e 走同一份代码，只注入 `FakeEmbedding` + `InMemoryVectorStore`。
+- 结合代码：`scripts/ingest.ts`（`parseIngestArgs` / `collectFiles` / `runIngestCli`；底部 `import.meta.url === pathToFileURL(resolve(process.argv[1])).href` 才 `process.exitCode = await …`）；`tests/e2e/data-ingestion.test.ts` 注入 `createPipeline`，另有一条**真子进程** `node --import tsx scripts/ingest.ts --help` 用例证明入口本身能被拉起。
+- 退出码语义：`0` 全成功 / `1` 有文件失败（**继续**跑其余文件）/ `2` 参数或配置错；目录展开**过滤**未知扩展名（`.DS_Store` 不该刷屏），显式传的文件**不过滤**（要给出「已支持：.markdown, .md, .pdf, .txt」的明确错误）。
+- 追问 / 陷阱：`--force` 跳过幂等检查、`--settings` 换配置文件（e2e 用它把所有路径指到 `os.tmpdir()`，不写仓库 `data/`）；stdout 打 JSON Lines 摘要（`| jq` 友好），计数与失败原因走 stderr。
+
+---
+
+<!-- 课 4 起，逐节追加 -->
