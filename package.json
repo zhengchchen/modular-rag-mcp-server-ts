@@ -19,6 +19,7 @@
     "test:unit": "vitest run tests/unit",
     "test:watch": "vitest",
     "ingest": "tsx scripts/ingest.ts",
+    "query": "tsx scripts/query.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
