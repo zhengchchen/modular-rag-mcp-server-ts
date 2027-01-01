@@ -25,7 +25,7 @@
 |---|---|
 | 最近提交 | `git log --oneline -1`（课 3 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
 | 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** → **课 4 ✅（检索链路 D1~D7：QueryProcessor / `RetrievalResult` + DenseRetriever / `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ SparseRetriever / `fusion`（RRF） / `hybrid_search`（并行 + 单路降级 + metadata 后置过滤）/ `CoreReranker`（fallback）/ `createQueryEngine` + `pnpm query` CLI）** |
-| 下一课 | 课 5 · 可观测性 Trace（spec F1~F2：`TraceContext` 落盘 `logs/traces.jsonl` + 双链路打点收口）+ 顺手把 `query_knowledge_hub` 的占位 handler 换成真链路 |
+| 下一课 | 课 5 · **MCP 工具收口**（spec 阶段 E 的欠账：E3 `query_knowledge_hub` 占位 → 真链路（`createQueryEngine` + ResponseBuilder + CitationGenerator）、E4 `list_collections`、E5 `get_document_summary`，E6 多模态选做）。可观测性 Trace 顺延为课 6 |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定

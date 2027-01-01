@@ -17,10 +17,11 @@
 | 2 | Libs 可插拔层 | 阶段 B（B1~B7） | ✅ |
 | 3 | Ingestion 管线 | 阶段 C（C1~C14） | ✅ |
 | 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ✅ |
-| 5 | 可观测性 Trace | 阶段 F（F1~F2） | ⬜ |
-| 6 | 评估体系 | 阶段 H（H1~） | ⬜ |
-| 7 | Dashboard（React 轻量版，选做） | 阶段 G（G1~） | ⬜ |
-| 8 | Agent Client（加分） | 第 7 章（Agentic RAG） | ⬜ |
+| 5 | MCP 工具收口（E3 真链路 + E4 + E5，E6 选做） | 阶段 E（E3~E6） | 🔶 |
+| 6 | 可观测性 Trace | 阶段 F（F1~F4） | ⬜ |
+| 7 | 评估体系 | 阶段 H（H1~） | ⬜ |
+| 8 | Dashboard（React 轻量版，选做） | 阶段 G（G1~） | ⬜ |
+| 9 | Agent Client（加分） | 第 7 章（Agentic RAG） | ⬜ |
 
 ---
 
@@ -77,17 +78,32 @@
 
 ---
 
-### 课 5：可观测性 Trace ⬜
+### 课 5：MCP 工具收口（E3 真链路 + E4 + E5，E6 选做）🔶
 
-- **目标**：`TraceContext`（`trace_id` / `trace_type` / stages / 耗时 / `finish()` / `to_dict()`）+ JSON Lines 持久化 + Ingestion/Query 双链路打点。
-- **对应**：DEV_SPEC F1~F2。
+- **为什么补这一课**：课 1 只打通了协议外壳（`tools/list` / `tools/call` 的形状），三个工具的 handler **全是占位**；课 4 把 `createQueryEngine` 造好之后，「客户端调一次工具拿到真结果」才具备条件。DEV_SPEC 里 E 阶段（E3~E6）之前没有排进任何一课，这里补上。
+- **目标**：把占位换成真实现，让 `pnpm dev` 起起来的 MCP Server 真的能查。
+  - **E3**：`query_knowledge_hub` → `createQueryEngine`（D5 混合检索 + D6 精排）→ `ResponseBuilder`（Markdown + `[1] [2]` 标注）+ `CitationGenerator`（`citations[]`）
+  - **E4**：`list_collections`（有哪些集合、各多少 chunk / 文档 / 最近摄取时间）
+  - **E5**：`get_document_summary`（按 `source_path` 或 `chunk_id` 查文档摘要）
+  - **E6**（选做）：多模态返回（`[IMAGE: id]` → base64 + MIME）
+- **对应**：DEV_SPEC 阶段 E（E3~E6；E1~E2 已在课 1）。
+- **产出**：`src/mcp_server/tools/{query_knowledge_hub,list_collections,get_document_summary}.ts`（真 handler）、`src/mcp_server/response/{response_builder,citation_generator}.ts`、`tests/unit/*` + `tests/e2e/mcp-client.test.ts` 真链路用例。
+- **验收**：对已摄取的真实集合，`tools/call query_knowledge_hub` 返回带 `citations` 的 Markdown（不再是 `not_implemented`）；未摄取 / 空集合给出可读提示而不是崩栈；工具行为可注入 Fake 依赖（不联网也能测）。
+- **测试**：`pnpm test -- tests/unit/mcp-tools.test.ts` + `tests/e2e/mcp-client.test.ts`
+
+---
+
+### 课 6：可观测性 Trace ⬜
+
+- **目标**：`TraceContext` 落盘（`logs/traces.jsonl`）+ TraceCollector + Ingestion/Query 双链路打点收口。
+- **对应**：DEV_SPEC F1~F4。
 - **产出**：`src/core/trace/{trace_context,trace_collector}.ts`、`logs/traces.jsonl` 写入、相关单测。
 - **验收**：一次 query 产生一条完整 trace（各阶段耗时 + 候选数）；一次 ingestion 产生一条；日志文件可解析为 JSON Lines。
 - **测试**：`pnpm test -- tests/unit/trace-context.test.ts`
 
 ---
 
-### 课 6：评估体系 ⬜
+### 课 7：评估体系 ⬜
 
 - **目标**：自研指标 `hit_rate` / `MRR` + LLM-as-judge（faithfulness）；golden test set 回归。
 - **对应**：DEV_SPEC H 阶段（原 Ragas → 本仓库自研，见 `LEARNING_PLAN.md` §4）。
@@ -97,7 +113,7 @@
 
 ---
 
-### 课 7：Dashboard（选做，React 轻量版）⬜
+### 课 8：Dashboard（选做，React 轻量版）⬜
 
 - **目标**：用 React 做最小可视化（系统总览 / 数据浏览 / trace 查看），不追求原版 Streamlit 六页面。
 - **对应**：DEV_SPEC G 阶段（原 Streamlit → React）。
@@ -107,7 +123,7 @@
 
 ---
 
-### 课 8：Agent Client（加分）⬜
+### 课 9：Agent Client（加分）⬜
 
 - **目标**：用 TS 写一个 tool-calling 循环的 Agent Client，调用本仓库的 MCP Server。
 - **对应**：DEV_SPEC 第 7 章（Agentic RAG / 自建 Agent Client）。

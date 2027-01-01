@@ -328,7 +328,39 @@
 
 ### 下一步
 
-- **课 5 · 可观测性 Trace（F1~F2）**：`TraceContext` 落盘 `logs/traces.jsonl` + 两条链路打点收口（`trace_type=query` 已经在 D5/D6/D7 埋好，课 5 只换实现不换调用方）。
-- 顺手可做：把 `query_knowledge_hub` MCP 工具的占位 handler 换成真链路（`createQueryEngine` 已就绪）；`list_collections`（E4）/ `get_document_summary`（E5）。
+- **课 5 · MCP 工具收口（spec 阶段 E 的欠账，课号重排后新增的一课）**：E3 `query_knowledge_hub` 占位 → 真链路（`createQueryEngine` + ResponseBuilder + CitationGenerator）、E4 `list_collections`、E5 `get_document_summary`，E6 多模态选做。
+- 课号重排（只改文档）：MCP 工具收口 = 课 5，可观测性 Trace = 课 6，评估 = 课 7，Dashboard = 课 8，Agent Client = 课 9。原因：课 1 只做了 E1~E2 + E3 占位，E3~E6 一直悬空且没排课；现在三个工具 handler 都是占位，「能查」比「有 trace」更影响项目可用性。
+- 课 6 可观测性 Trace（F1~F4）：`TraceContext` 落盘 `logs/traces.jsonl` + 双链路打点收口（`trace_type=query` 的埋点已在课 4 埋好，只换实现不换调用方）。
 - 远端领先若干 commit，`git push` 由用户按需执行。
+
+## 2027-01-01 · 会话 8：课号重排（新增「课 5 = MCP 工具收口」）+ 课 5 开工
+
+### 起因
+
+用户问「DEV_SPEC 里课 5 不是 MCP Server 入口与 Stdio 约束吗，为啥直接进 Trace？」。核对后发现**两套编号不同轴**，而且真有一笔欠账：
+
+- DEV_SPEC 用「阶段字母 + 任务号」：`E1 = MCP Server 入口与 Stdio 约束`（阶段 E，L2011-2020）；`F1~F5 = Trace`（L2022-2030）。
+- 我们的「课 N」是 `LEARNING_PLAN §3` 自定的学习顺序：**课 1 = E1~E3**（`06-schedule.md` L40 明写「E3（占位）」）。
+- **欠账**：课 1 只做了 E1/E2 + E3 的「注册 + 占位 handler」；E3 的业务部分（`ResponseBuilder` / `CitationGenerator`）与 **E4 `list_collections`、E5 `get_document_summary`、E6 多模态返回** 从来没排进任何一课。三个工具现在全是占位 → MCP Server 只有协议外壳，「能查」还没实现。
+
+### 决定（用户未选，按我的推荐执行，已写进文档）
+
+| 课 | 原主题 | 新主题 | spec |
+|---|---|---|---|
+| 5 | 可观测性 Trace | **MCP 工具收口**（E3 真链路 + E4 + E5，E6 选做） | E3~E6 |
+| 6 | 评估体系 | 可观测性 Trace | F1~F4 |
+| 7 | Dashboard（选做） | 评估体系 | H |
+| 8 | Agent Client | Dashboard（选做） | G |
+| 9 | — | Agent Client | 第 7 章 |
+
+理由：① 课 5~8 全是 ⬜（重排只改文档，零代码影响）；② 三个工具 handler 还是占位时，「客户端调一次工具拿到真结果」比「有 trace」更决定项目是否可用；③ 课 4 刚把 `createQueryEngine(settings, deps)` 造好，正好接上。
+
+### 改动（全部文档，无代码）
+
+`LEARNING_PLAN.md` §3 映射表 + §7 进度表（新增课 5、其余顺延）、`06-schedule.md` 总览表 + 课 5 新小节 + 课 6~9 标题顺延、`README.md` 进度表（顺手修掉课 2/3/4 还挂 ⬜ 的漂移）、`AGENTS.md` 下一课、本文件「下一步」。
+
+### 下一步
+
+- **课 5 切片 1（E3 真链路）**：`query_knowledge_hub` 占位 → `createQueryEngine` + `ResponseBuilder`（Markdown + `[1] [2]`）+ `CitationGenerator`（`citations[]`）；保持 `tools/list` 的 schema 与 Client 侧契约不变（课 1 已经把返回形状固定好了：`content[0]` Markdown + `structuredContent{answer, citations, query, status}`）。
+- 之后：切片 2 = E4 `list_collections`、切片 3 = E5 `get_document_summary`、切片 4 = 收口（可选 E6 多模态）。
 

@@ -10,14 +10,15 @@
 | 课 | 主题 | 状态 |
 |---|---|---|
 | 0 | 工程骨架 + Settings（对应 `DEV_SPEC.md` 阶段 A：A1~A3） | ✅ |
-| 1 | MCP 最小 Server（阶段 E：E1~E3） | ✅ |
-| 2 | Libs 可插拔层（阶段 B） | ⬜ 下一课 |
-| 3 | Ingestion 管线（阶段 C） | ⬜ |
-| 4 | 检索链路 BM25 / RRF / Rerank（阶段 D） | ⬜ |
-| 5 | 可观测性 Trace（阶段 F） | ⬜ |
-| 6 | 评估体系（阶段 H） | ⬜ |
-| 7 | Dashboard（阶段 G，选做） | ⬜ |
-| 8 | Agent Client（加分） | ⬜ |
+| 1 | MCP 最小 Server（阶段 E：E1~E2 + E3 占位） | ✅ |
+| 2 | Libs 可插拔层（阶段 B） | ✅ |
+| 3 | Ingestion 管线（阶段 C） | ✅ |
+| 4 | 检索链路 BM25 / RRF / Rerank（阶段 D） | ✅ |
+| 5 | MCP 工具收口（阶段 E：E3 真链路 + E4 + E5，E6 选做） | 🔶 下一课 |
+| 6 | 可观测性 Trace（阶段 F） | ⬜ |
+| 7 | 评估体系（阶段 H） | ⬜ |
+| 8 | Dashboard（阶段 G，选做） | ⬜ |
+| 9 | Agent Client（加分） | ⬜ |
 
 > 进度唯一事实来源：`LEARNING_PLAN.md` 第 7 节。
 > 现在 `pnpm dev` / `pnpm start` 会以 **stdio MCP Server** 启动（stdout 留给 JSON-RPC，日志全在 stderr）；

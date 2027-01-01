@@ -51,10 +51,11 @@
 | 2 | Libs 可插拔层 | B1~B7 | 抽象接口 + Factory + 配置驱动切换后端 | "如何零代码切换 LLM / 嵌入 / 向量库"（策略 / 工厂 / 依赖倒置） |
 | 3 | Ingestion 管线 | C1~C14 | PDF→MD、切分、元数据增强、图像描述、SHA256 幂等、SQLite 历史 | Chunk 怎么定、为什么要 overlap、幂等去重怎么做 |
 | 4 | 检索链路 | D1~D7 | **自研 BM25**、Dense 检索、RRF、Hybrid 编排、Rerank fallback | BM25 公式、为什么混合、RRF 为何有效、rerank 的时机与代价 |
-| 5 | 可观测性 | F1+ | TraceContext、两条链路打点、jsonl trace | "线上答错了你怎么定位" |
-| 6 | 评估体系 | H 阶段 | 自研 hit_rate / MRR + LLM-as-judge | RAG 怎么量化评估、离线指标与线上指标的区别 |
-| 7 | Dashboard（选做） | G 阶段 | React 可视化六页面（前端主场） | 工程完整度、白盒化展示 |
-| 8 | 加分项 | 第 7 章 | TS 写的 Agent Client 调自己的 MCP Server（tool-calling 循环） | Agent 循环、工具编排、上下文管理 |
+| 5 | MCP 工具收口 | E3~E6 | 把占位 handler 换成真链路（`query_knowledge_hub`）、`list_collections`、`get_document_summary`、多模态返回（选做） | "客户端调用你的 MCP 工具到底拿到什么"、"引用怎么生成"、工具粒度怎么切 |
+| 6 | 可观测性 | F1~F4 | TraceContext 落盘、两条链路打点、jsonl trace | "线上答错了你怎么定位" |
+| 7 | 评估体系 | H 阶段 | 自研 hit_rate / MRR + LLM-as-judge | RAG 怎么量化评估、离线指标与线上指标的区别 |
+| 8 | Dashboard（选做） | G 阶段 | React 可视化六页面（前端主场） | 工程完整度、白盒化展示 |
+| 9 | 加分项 | 第 7 章 | TS 写的 Agent Client 调自己的 MCP Server（tool-calling 循环） | Agent 循环、工具编排、上下文管理 |
 
 ## 4. 范围取舍（拒绝 100% 复刻）
 
@@ -115,8 +116,9 @@
 | 2 | Libs 可插拔层 | ✅ | **B1~B7 全落地**：共用骨架 `provider_registry`/`errors`/`fetch`/`azure_config`/`ollama_http`；`llm/`（base+工厂+openai/deepseek/azure/ollama）；`embedding/`（base+工厂+openai/azure/ollama）；`splitter/`（base+工厂+recursive）；`vector_store/`（base+工厂+lancedb，含首个 `tests/integration/`）；`reranker/`（base+工厂+none/llm/cross_encoder）；`evaluator/`（base+工厂+custom_metrics）；另：配置模板与本地凭据分离（`settings.local.yaml`）+ 三个门控真机测试（`RUN_MODEL_TESTS` / `RUN_LLM_TESTS` / `RUN_EMBEDDING_TESTS`） → `pnpm test` **26 files（24 passed / 2 skipped）/ 286 tests（284 passed / 2 skipped）**；真机：cross-encoder（联网 8.59s / 离线本地权重 112ms）、LLM rerank（3.15s）、**Embedding `BAAI/bge-m3`（494ms，硅基流动）**；`pnpm build` 15.55 KB | `docs/INTERVIEW_QA.md` 课 2（9 题）、`docs/lessons/lesson-02.md` |
 | 3 | Ingestion 管线 | ✅ | **C1~C15 全落地**：`core/types.ts`（Document/Chunk/ChunkRecord + `[IMAGE: id]` 占位符）+ `core/trace/trace_context.ts`（最小兼容层）+ `core/tokenizer.ts`（Intl.Segmenter 统一分词口径）；`libs/sqlite.ts`（`node:sqlite` + WAL）+ `libs/loader/`（`BaseLoader` / `PdfLoader`（`unpdf`，图片落盘 + 降级）/ `TextLoader` / 按扩展名选型）+ `libs/loader/file_integrity.ts`（SHA256 幂等 + SQLite 历史）+ `libs/json_output.ts` + `libs/vision/`（openai + 工厂）；`ingestion/chunking/document_chunker.ts`；`ingestion/transform/`（`BaseTransform` / `ChunkRefiner` / `MetadataEnricher` / `ImageCaptioner` + `prompt_template`）；`ingestion/embedding/`（`DenseEncoder` / `SparseEncoder` / `BatchProcessor`）；`ingestion/storage/`（`collection_name` / `BM25Indexer` / `VectorUpserter` / `SQLiteImageStorage`）；`ingestion/pipeline.ts`（C14 编排）+ `scripts/ingest.ts`（C15 CLI，`pnpm ingest`） → `pnpm test` **49 files（45 passed / 4 skipped）/ 605 tests（601 passed / 4 skipped）**；`pnpm typecheck` 0 错 | `docs/INTERVIEW_QA.md` 课 3（6 题）、`docs/lessons/lesson-03.md` |
 | 4 | 检索链路（BM25 / RRF / Rerank） | ✅ | **D1~D7 全落地**：`core/query_engine/query_processor.ts`（D1 分词 + 去重保序 + filters 规范化）；`settings.retrieval.k1/b`（1.2 / 0.75）+ pipeline 给 chunk metadata **盖 `collection`**；`core/types.ts` 的 `RetrievalResult`（四路共用形状）+ `dense_retriever.ts`（D2）；`bm25_scorer.ts`（**Lucene 恒正 IDF** + k1/b 饱和与长度归一）+ `sparse_retriever.ts`（D3，`getByIds` 回向量库取正文）；`fusion.ts`（D4 RRF，只看排名、k 可配、同分按 chunk_id 定序）；`hybrid_search.ts`（D5 `Promise.allSettled` 并行 + **单路降级** + metadata 后置过滤，含 `collection` / `doc_type` / 数组 IN）；`reranker.ts`（D6 `CoreReranker`：top_k 截断 + 失败/超时**回退 fusion 并标记 fallback**）；`query_engine.ts`（装配）+ `scripts/query.ts`（D7 `pnpm query`，退出码 0/1/2，`--verbose` 打 trace） → `pnpm test` **54 files（50 passed / 4 skipped）/ 710 tests（706 passed / 4 skipped）**；`pnpm typecheck` 0 错；真机（`corpus` 集合）：两路召回 312~314ms（`dense.embed` 285~295ms 为主），`sparse.fetch id_count=3` 证明稀疏路真命中并回库取正文 | `docs/INTERVIEW_QA.md` 课 4（5 题）、`docs/lessons/lesson-04.md` |
-| 5 | 可观测性 Trace | ⬜ | — | — |
-| 6 | 评估体系 | ⬜ | — | — |
-| 7 | Dashboard（选做） | ⬜ | — | — |
-| 8 | Agent Client（加分） | ⬜ | — | — |
+| 5 | MCP 工具收口（E3~E6） | 🔶 | 切片 1：E3 `query_knowledge_hub` 占位 → 真链路（`createQueryEngine` + ResponseBuilder + CitationGenerator） | — |
+| 6 | 可观测性 Trace | ⬜ | — | — |
+| 7 | 评估体系 | ⬜ | — | — |
+| 8 | Dashboard（选做） | ⬜ | — | — |
+| 9 | Agent Client（加分） | ⬜ | — | — |
 
