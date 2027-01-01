@@ -25,7 +25,7 @@ import { join } from 'node:path';
 
 import type { Settings } from '@/core/settings';
 import { TraceContext, type TraceDict } from '@/core/trace/trace_context';
-import type { ChunkRecord, Document } from '@/core/types';
+import type { Chunk, ChunkRecord, Document } from '@/core/types';
 import { DocumentChunker, createDocumentChunker } from '@/ingestion/chunking/document_chunker';
 import { BatchProcessor, createBatchProcessor } from '@/ingestion/embedding/batch_processor';
 import type { SparseEncoding } from '@/ingestion/embedding/sparse_encoder';
@@ -234,14 +234,19 @@ export class IngestionPipeline {
     });
 
     // ── 3) split：Document → Chunk[]（id / metadata / 图片分发都在 C4）─────
+    //    切完立刻盖上 `collection`：课 4 D5 的「按集合过滤」靠它（见 stampCollection 注释）
     const chunks = await this.stage(
       'split',
       ctx,
       trace,
-      async () =>
-        await trace.measure('split', async () => await this.chunker.splitDocument(document), {
-          doc_id: document.id,
-        }),
+      async () => {
+        const split = await trace.measure(
+          'split',
+          async () => await this.chunker.splitDocument(document),
+          { doc_id: document.id },
+        );
+        return stampCollection(split, collection);
+      },
     );
 
     // ── 4) transform：去噪 → 元数据 → 图片描述（各变换自己会记 trace）──────
@@ -390,6 +395,24 @@ export class IngestionPipeline {
       return { chunk_id: record.id, vector: record.sparse_vector };
     });
   }
+}
+
+/**
+ * 课 4 · 给每个 chunk 的 metadata 盖上 `collection`（D5 的按集合过滤要用）。
+ *
+ * 为什么放在 pipeline 而不是 C4 DocumentChunker：
+ *  `collection` 不是「文档自带的属性」，而是「**这次摄取**把它放进哪个集合」——
+ *  同一个文件可以被摄取进不同集合，那是调用者的选择。C4 只看得到 Document，
+ *  它不该知道集合的存在（职责边界同 C13 只管登记）。
+ *
+ * 为什么不动 id / offset：切分时它们已经定死（同 C5/C7 的「变换不重算身份」），
+ *  这里只补一个 metadata 字段，且**返回新对象**（不改入参，避免污染 C4 的产出）。
+ */
+export function stampCollection(chunks: readonly Chunk[], collection: string): Chunk[] {
+  return chunks.map((chunk) => ({
+    ...chunk,
+    metadata: { ...chunk.metadata, collection },
+  }));
 }
 
 /** 可注入的客户端（测试塞 Fake；不传就按 settings 造真的） */

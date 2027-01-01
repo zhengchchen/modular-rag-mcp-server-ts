@@ -238,6 +238,36 @@ describe('C14 · 全链路（Markdown 文件）', () => {
     expect(JSON.stringify(row?.metadata?.['tags_json'])).toContain('[');
   });
 
+  it('课 4 · chunk metadata 盖上 collection（D5 后置过滤要靠它按集合筛）', async () => {
+    const h = harness();
+    const path = writeDoc(h.dir);
+
+    const result = await h.pipeline.ingest({ path, collection: h.collection });
+    const rows = await h.store.getByIds(
+      (await h.store.query([1, 0, 0, 0], { topK: result.chunk_count })).map((hit) => hit.record.id),
+    );
+
+    expect(result.chunk_count).toBeGreaterThan(0);
+    expect(rows.length).toBe(result.chunk_count);
+    expect(rows.every((row) => row.metadata?.['collection'] === 'docs')).toBe(true);
+  });
+
+  it('课 4 · collection 是「这次摄取选的」，不是文档自带属性（换个集合就盖新值）', async () => {
+    const h = harness();
+    const path = writeDoc(h.dir);
+
+    await h.pipeline.ingest({ path, collection: 'alpha' });
+    // 同一份文件再摄取进另一个集合：chunk id 只由 doc_id/index/内容哈希决定 → 同一个 id 被覆盖
+    // （v1 已知代价：一个文件实际只属于最后摄取的那个集合，跨集合共享同一份 chunk）
+    await h.pipeline.ingest({ path, collection: 'beta' });
+
+    const rows = await h.store.getByIds(
+      (await h.store.query([1, 0, 0, 0], { topK: 10 })).map((hit) => hit.record.id),
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => row.metadata?.['collection'] === 'beta')).toBe(true);
+  });
+
   it('BM25 索引：doc_count = chunk 数，terms 非空', async () => {
     const h = harness();
     const path = writeDoc(h.dir);
