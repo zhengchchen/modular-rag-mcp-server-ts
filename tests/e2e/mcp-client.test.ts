@@ -144,6 +144,17 @@ describe('E1 · initialize 握手 + E2 能力协商（SDK Client）', () => {
     expect(result.isError).toBeFalsy();
   });
 
+  it('tools/call list_collections 走真数据源（离线：空库 → 空数组 + 可读提示）', async () => {
+    const result = (await client.callTool({ name: 'list_collections', arguments: {} })) as {
+      content: Array<{ type: string; text?: string }>;
+      structuredContent?: { collections?: unknown[] };
+    };
+
+    // offline settings 把 integrity_db 指到 tmpdir → 空库；能跑到这一步说明 settingsPath 已透传到工具
+    expect(result.content[0]?.text).toContain('当前没有任何集合');
+    expect(result.structuredContent?.collections).toEqual([]);
+  });
+
   it('参数非法 → JSON-RPC 错误 -32602', async () => {
     await expect(
       client.callTool({ name: 'query_knowledge_hub', arguments: {} }),
