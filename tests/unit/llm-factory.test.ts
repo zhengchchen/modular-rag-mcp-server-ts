@@ -111,7 +111,8 @@ describe('B1 · LLMFactory 配置驱动路由', () => {
 
   it('用真实 config/settings.yaml 的 settings.llm 驱动选型（一份 YAML 决定用哪个实现）', async () => {
     const settings = loadSettings(SETTINGS_PATH);
-    const registry = createLLMRegistry().register('openai', (c) => new FakeLLM(c));
+    // 真实配置里的 provider 会随部署环境变（本地填真凭据），所以按它的值注册 Fake
+    const registry = createLLMRegistry().register(settings.llm.provider, (c) => new FakeLLM(c));
 
     const llm = await createLLM(settings.llm, registry);
 

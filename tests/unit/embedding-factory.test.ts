@@ -113,7 +113,8 @@ describe('B2 · EmbeddingFactory 配置驱动路由', () => {
 
   it('用真实 config/settings.yaml 的 settings.embedding 驱动选型', async () => {
     const settings = loadSettings(SETTINGS_PATH);
-    const registry = createEmbeddingRegistry().register('openai', (c) => new FakeEmbedding(c));
+    // 真实配置里的 provider 会随部署环境变，所以按它的值注册 Fake
+    const registry = createEmbeddingRegistry().register(settings.embedding.provider, (c) => new FakeEmbedding(c));
 
     const embedding = await createEmbedding(settings.embedding, registry);
 

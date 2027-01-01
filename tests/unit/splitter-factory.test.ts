@@ -98,13 +98,16 @@ describe('B3 · SplitterFactory 配置驱动路由', () => {
     expect(defaultSplitterRegistry.names).toEqual(['recursive']);
   });
 
-  it('用真实 config/settings.yaml 的 settings.ingestion 驱动选型（造出 RecursiveSplitter）', async () => {
+  it('用真实 config/settings.yaml 的 settings.ingestion 驱动选型（默认表能造出对应策略）', async () => {
     const settings = loadSettings(SETTINGS_PATH);
 
     const splitter = await createSplitter(settings.ingestion);
 
-    expect(splitter).toBeInstanceOf(RecursiveSplitter);
-    expect(splitter.strategy).toBe('recursive');
+    // 真实配置里的 splitter 可能被改（recursive / semantic / fixed_length），
+    // 所以断言「默认表认识它 + 参数透传」，不写死具体策略名
+    expect(defaultSplitterRegistry.has(settings.ingestion.splitter)).toBe(true);
+    expect(splitter).toBeInstanceOf(BaseSplitter);
+    expect(splitter.strategy).toBe(settings.ingestion.splitter);
     expect(splitter.chunkSize).toBe(settings.ingestion.chunk_size);
     expect(splitter.chunkOverlap).toBe(settings.ingestion.chunk_overlap);
   });
