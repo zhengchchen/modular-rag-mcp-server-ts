@@ -112,7 +112,7 @@
 |---|---|---|---|---|
 | 0 | 工程骨架 + Settings | ✅ | `src/core/settings.ts`、`src/observability/logger.ts`、`src/main.ts`、`tests/unit/`（9 passed） | `docs/INTERVIEW_QA.md` 课 0（5 题） |
 | 1 | MCP 最小 Server | ✅ | `src/mcp_server/{protocol_handler,server}.ts`、`src/mcp_server/tools/*`（3 个工具，handler 为占位）、`tests/unit/{protocol-handler,mcp-tools}.test.ts`、`tests/e2e/mcp-client.test.ts`（33 passed） | `docs/INTERVIEW_QA.md` 课 1（5 题）、`docs/lessons/lesson-01.md` |
-| 2 | Libs 可插拔层 | 🔶 | **已落地**：`provider_registry` + `errors` + `fetch` + `azure_config` + `ollama_http`；`llm/`（base_llm + 工厂 + openai/deepseek/azure/ollama）；`embedding/`（base_embedding + 工厂 + openai/azure/ollama）；`splitter/`（base_splitter + 工厂 + recursive）→ `pnpm test` 13 files / 125 passed；**还差**：B4+B7.6 VectorStore(LanceDB)、B5+B7.7+B7.8 Reranker、B6 Evaluator | `docs/INTERVIEW_QA.md` 课 2（案例题已记 2 题，其余术后补） |
+| 2 | Libs 可插拔层 | ✅ | **B1~B7 全落地**：共用骨架 `provider_registry`/`errors`/`fetch`/`azure_config`/`ollama_http`；`llm/`（base+工厂+openai/deepseek/azure/ollama）；`embedding/`（base+工厂+openai/azure/ollama）；`splitter/`（base+工厂+recursive）；`vector_store/`（base+工厂+lancedb，含首个 `tests/integration/`）；`reranker/`（base+工厂+none/llm/cross_encoder）；`evaluator/`（base+工厂+custom_metrics）；另：配置模板与本地凭据分离（`settings.local.yaml`）+ 两个门控真机测试 → `pnpm test` **26 files（24 passed / 2 skipped）/ 286 tests（284 passed / 2 skipped）**；真机：cross-encoder（联网 8.59s / 离线本地权重 112ms）、LLM rerank（3.15s）；`pnpm build` 15.55 KB | `docs/INTERVIEW_QA.md` 课 2（9 题）、`docs/lessons/lesson-02.md` |
 | 3 | Ingestion 管线 | ⬜ | — | — |
 | 4 | 检索链路（BM25 / RRF / Rerank） | ⬜ | — | — |
 | 5 | 可观测性 Trace | ⬜ | — | — |

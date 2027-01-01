@@ -83,8 +83,7 @@
 
 ## 课 2 · Libs 可插拔层（🔶 进行中）
 
-> 已落地：ProviderRegistry 骨架、LLM（4 provider）、Embedding（3 provider）、Splitter（recursive）。
-> VectorStore / Reranker / Evaluator 落地后在复盘时补齐本节题目。
+> 已落地：`ProviderRegistry` 骨架 + LLM（4 provider）+ Embedding（3 provider）+ Splitter（recursive）+ **VectorStore（lancedb）+ Reranker（none / llm / cross_encoder）+ Evaluator（custom_metrics）** —— B1~B7 全完成。
 
 **Q1（案例题）：AI / 文档说「LangChain 内置的 `\n#{1,6} ` 已处理一到六级标题，代码块保护也已经内置」——你怎么判断它对不对？**
 
@@ -133,7 +132,36 @@
 - 为什么不用 `vi.mock('openai')`：那会把「SDK 怎么拼 URL/body」也跳过，测的就只剩 mock 对 mock；也不用 nock/msw —— 零依赖即可覆盖，且 Node 18+ 自带 `Response` / `Headers` / `AbortSignal.timeout`。
 - 追问 / 陷阱：超时怎么测？给一个「只在 abort 时才 reject」的 `fetch` 桩 + `timeout_ms: 10`，断言错误消息含「超时」和 `10ms`。脱敏怎么测？故意让服务端在 401 消息里回显 api_key，断言最终 `ProviderCallError.message` **不含** key。
 
+**Q6：VectorStore 的契约怎么定？为什么用「共享契约函数 + 两套实现」？**
+
+- 一句话答案：先把**后端无关**的部分抽成契约（5 个方法 + 6 条契约），再把契约写成一个函数，让内存 Fake 和真数据库跑**同一份** —— 只要它全绿，就说明换后端没破坏语义。
+- 结合代码：`src/libs/vector_store/base_vector_store.ts` —— `VectorRecord{id,vector,text,metadata}`、`VectorHit{distance,score}`、`upsert / query / getByIds / deleteByIds / count`，外加基类共享的 `validateRecords()`（空 id / 空向量 / 同批维度不一致）与 `scoreOf()`（`distance → score` 唯一换算口）。契约函数是 `tests/fixtures/vector_store.ts` 的 `runVectorStoreContract`（6 条），`tests/unit/vector-store-contract.test.ts` 跑内存 Fake、`tests/integration/lancedb-store.test.ts` 跑**真 LanceDB**。
+- 为什么对外是 `distance + score` 两个字段：后端只能给距离（LanceDB 的 `_distance`、Chroma 的 distance），`score = 1 - distance` 只在基类换算一次；上层永远按 `score` 排序，不关心后端用什么度量。
+- 追问 / 陷阱：`count()` 也必须进契约 —— 否则「幂等 upsert」拿什么断言？（同一 id 再写，`count()` 不能涨）。`getByIds` 也得有，「缺的 id 跳过不报错」是课 4 稀疏检索要用的语义。
+
+**Q7：接 LanceDB 时实测踩到哪些坑？（最能体现「先验证再采信」的一题）**
+
+- ① **维度不一致是静默写脏数据**：往 3 维表写 2 维向量**不报错**，读回来是 `[1, 0, null]`（缺的维度 pad null），要等查询维度对不上才炸 → 我们自己从 `table.schema()` 解析 `FixedSizeList[3]<Float32>` 记住维度，写前 `assertDimension`；有测试断言「抛错 + `count()` 不变（没写脏数据）」。
+- ② `toArray()` 返回的 `vector` 列是 **Arrow 的 `Vector` 对象**，不是原生数组 → `z.array(z.number())` 报 `expected array, received Vector`，改成 `z.union([z.array(...), z.custom<Iterable<number>>(...)]).transform(Array.from)`。
+- ③ **`interface` 没有隐式索引签名**：LanceDB 的 `createTable(name, rows)` 要 `Record<string, unknown>[]`，`interface LanceRow` 报 TS2345/TS2769，改 `type LanceRow = {...}` 立刻过。
+- ④ **概念映射**：LanceDB 没有 collection → `collection_name` 直接当**表名**；没有 upsert 语句 → `mergeInsert('id').whenMatchedUpdateAll().whenNotMatchedInsertAll()`；metadata 不定结构 → 存 **JSON 字符串列** `metadata_json`（代价：不能直接 `where` 过滤，课 4 D5 再处理）；懒建表（没数据推不出 schema）。
+- 追问 / 陷阱：为什么不用「先 delete 再 add」做 upsert？多一次写、中间态可见；`mergeInsert` 一次原子操作（返回 `{numInsertedRows, numUpdatedRows, version}`）。另一个坑：`connect()` 会**自动创建目录**，所以集成测试必须用 `os.tmpdir()` 的临时目录，不能指仓库 `data/`。
+
+**Q8：Reranker 三种后端分别怎么算分？LLM 输出不可信怎么处理？解析失败为什么「抛错」而不是「回退」？**
+
+- **三态 + 归一化到 [0,1]**：`none` 保序并透传上游 `score`（缺省 0，不伪造）；`cross_encoder` 逐对 `[query, chunk]` 打出原始 logit → `sigmoid`；`llm` 一次 chat 给所有候选打 0–10 → `/10`（越界 `clamp01`）。输出按 `score` 降序、`rank` 从 1 连续（`BaseReranker.toRanked` 是全项目唯一的排序口径，JS `sort` 稳定 → 同分保持输入相对顺序）。
+- **LLM 输出的容错**：剥 ```` ```json ```` 围栏（`extractJsonBody`）→ zod 校验 `{"ranking":[{"id","score"}]}`（**也接受裸数组**）→ 幻觉 id 忽略 / 重复 id 取第一次 / 模型漏掉的补 0 分排最后（**不丢候选**）/ 分数越界 clamp / **一个有效 id 都没有 → 抛 `LibsError`**。
+- **为什么抛错不回退**：回退到 `none` 是**业务决策**（还要在 trace 里标 `fallback=true`），属课 4 的 `CoreReranker`（DEV_SPEC D6）；libs 层悄悄回退 = 「精排其实没生效」被掩盖。
+- 追问 / 陷阱：**cross-encoder 不能用 `pipeline('text-classification')`** —— 读源码 `src/pipelines/text-classification.js` 发现它只把 `texts` 交给 tokenizer，**没有 `text_pair` 位**；成对打分必须 `AutoTokenizer(texts, { text_pair })` + `AutoModelForSequenceClassification`。模型名也要 ONNX 仓库（`Xenova/ms-marco-MiniLM-L-6-v2`），Python 那套 `cross-encoder/...` 在 JS 侧不适用；默认 `dtype: 'q8'`（23MB）比库默认 fp32（90MB）小得多。
+
+**Q9：Evaluator 的 hit_rate / MRR 怎么算？为什么不评「答案质量」？为什么是批量签名？**
+
+- **算法**（纯计算、无 LLM）：`hit_rate`（Hit@K）= 截断到 Top-K 的 `retrievedIds` 里**有任一** ∈ `expectedIds` 记 1，否则 0，再对所有 case 平均；`mrr` = 第一个命中的排名 `r` → `1/r`，没命中 0，再平均。例：3 条 case 排名分别 1 / 3 / 未命中 → `hit_rate = 2/3≈0.667`、`MRR = (1 + 1/3 + 0)/3≈0.444`（DEV_SPEC §4.3 L1216 的达标线是 Hit@K ≥ 0.9、MRR ≥ 0.8）。
+- **为什么不评答案质量**：`faithfulness` / `answer_relevancy` 要 **LLM-as-judge**，属课 6 的 H1（RagasEvaluator）；现在配置里写 `faithfulness` 会被构造期 `LibsError` 拦住并提示（**不静默跳过** —— 否则你以为评了）。
+- **为什么批量签名**：hit_rate / MRR 本质是**集合平均**，聚合必须在 libs 层（否则课 6 的 EvalRunner 要把指标算法重写一遍）；DEV_SPEC §3.3.4 L578 的单条签名等价于 `evaluate([oneCase])`。
+- 追问 / 陷阱：`retrievedIds: []` 是**合法**输入（系统一条都没召回 → 评 0 分，不报错），但 `expectedIds` 为空必须抛错（没 ground truth 算不了命中）；`evaluation.backends` 是**数组**，所以工厂 `createEvaluators()` 返回**数组**，任一未注册整体失败（不部分成功）；真正的「并行执行 + 汇总」是课 6 的 CompositeEvaluator（H2）。
+- 结合代码：`src/libs/evaluator/{base_evaluator,custom_evaluator,evaluator_factory}.ts`、`tests/fixtures/evaluator.ts` 的 `runEvaluatorContract`（6 条契约）。
+
 ---
 
-<!-- 课 2 其余题目（VectorStore / Reranker / Evaluator）在切片 9~12 完成后补齐 -->
 <!-- 课 3 起，逐节追加 -->

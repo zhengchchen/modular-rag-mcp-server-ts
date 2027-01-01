@@ -153,3 +153,51 @@
 - **切片 9**：`B4 + B7.6 VectorStore` —— `BaseVectorStore`（upsert/query/getByIds/delete，`VectorRecord` 属 libs 层）+ 工厂 + 内存 Fake 契约测试 + `@lancedb/lancedb` 首个 `tests/integration/` roundtrip（临时目录）。
 - 之后：切片 10 Reranker（B5 + B7.7 LLM reranker + B7.8 cross-encoder，后者可能走「注入 scorer + 懒加载 transformers」）、切片 11 Evaluator（B6 + CustomEvaluator hit_rate/MRR）、切片 12 收口（`LEARNING_PLAN §7` 课 2 → ✅、`docs/lessons/lesson-02.md`、补题、`06-schedule.md` 勾选）。
 - 远端仍领先若干 commit（`git push` 由用户按需执行）。
+
+## 2027-01-01 · 会话 4：课 2 下半场（切片 9~12）—— B1~B7 全完成 ✅
+
+> 课 2 收口：`LEARNING_PLAN.md §7` 课 2 → ✅。测试从「13 files / 125 passed」长到 **「26 files（24 passed / 2 skipped） / 286 tests（284 passed / 2 skipped）」**；`pnpm build` 15.55 KB。
+
+### 交付（10 个提交）
+
+| 提交 | 内容 |
+|---|---|
+| `1669305` | 切片 9：**B4 + B7.6 VectorStore**（`BaseVectorStore` 契约 + 工厂 + `LanceDbStore`；首个 `tests/integration/lancedb-store.test.ts`） |
+| `b78da43` | 切片 10：**B5 + B7.7 + B7.8 Reranker**（`BaseReranker` + 工厂 + `NoneReranker`/`LLMReranker`/`CrossEncoderReranker`；`config/prompts/rerank.txt` 改真模板） |
+| `8f07eb4` | cross-encoder 支持 `endpoint`（镜像）/ `localModelPath`（离线）/ `dtype`（默认 q8）+ 门控真模型测试 |
+| `cfb8169` | docs：真模型测试三种跑法（直连 / 镜像 / 离线） |
+| `6ba72ea` | test：`LLMReranker` 真 LLM 门控测试（`RUN_LLM_TESTS=1`） |
+| `ee0ed5d` | fix：配置加载测试不断言「可变凭据字段」（原来断言 `llm.provider === 'openai'`，改 deepseek 就红） |
+| `98cfb68` | fix：`llm/embedding/splitter-factory` 测试按配置值驱动，不再写死 provider / splitter |
+| `37b6965` | **配置模板与本地凭据分离**：`settings.yaml`（模板）+ `settings.local.yaml`（gitignore，深合并） |
+| `c220336` | 切片 11：**B6 Evaluator**（`BaseEvaluator` + 工厂 + `CustomEvaluator` hit_rate/MRR） |
+| 本次 | 切片 12：课 2 收口复盘（`LEARNING_PLAN` / QA / 日志 / lesson / ADR / 06-schedule） |
+
+### 真机验证（门控测试，默认 skip）
+
+| 验证 | 命令 | 结果 |
+|---|---|---|
+| cross-encoder 真模型（联网下载） | `RUN_MODEL_TESTS=1 pnpm exec vitest run tests/integration/cross-encoder-model.test.ts` | ✅ 8.59s（q8 权重 24MB） |
+| cross-encoder 离线本地权重 | `RUN_MODEL_TESTS=1 CROSS_ENCODER_LOCAL_MODEL_PATH=./data/models ...` | ✅ **112ms**（权重已放 `data/models/Xenova/ms-marco-MiniLM-L-6-v2/`，`data/` 不入库） |
+| LLM rerank 真模型（deepseek） | `RUN_LLM_TESTS=1 pnpm exec vitest run tests/integration/llm-reranker-model.test.ts` | ✅ 3.15s / 1.9s（两次） |
+
+### 关键结论（已写入 AGENTS.md ADR + INTERVIEW_QA 课 2 的 Q6~Q9）
+
+1. **VectorStore**：契约函数 `runVectorStoreContract`（6 条）跑两套实现（内存 Fake + 真 LanceDB）；`distance → score` 换算只在基类；**跨批维度校验必须自己做**（LanceDB 静默 pad `null`）。
+2. **Reranker**：三态归一化（none 透传 / cross-encoder `sigmoid(logit)` / llm `0-10 → /10`）；LLM 输出五重容错（围栏 / 裸数组 / 幻觉 id / 重复 id / 漏 id 补 0）；**解析失败抛错**（回退是课 4 `CoreReranker` 的决策）；工厂有跨段依赖 → 注册表吃**上下文对象** `{cfg, llm, promptTemplate, scorer}`。
+3. **Evaluator**：**批量签名**（hit_rate/MRR 是集合平均，聚合放 libs 层）；不支持的 metric 抛 `LibsError`（如 `faithfulness` → 属 ragas/课 6）；`evaluation.backends` 是数组 → 工厂 `createEvaluators()` 返回数组；`retrievedIds: []` 合法（评 0 分）。
+4. **配置**：模板 + 本地覆盖（深合并、数组整体替换、合并后统一 zod 校验）。
+5. **门控测试**：`RUN_MODEL_TESTS` / `RUN_LLM_TESTS`，默认 `pnpm test` 1 秒过、不联网、不花钱。
+
+### 踩坑
+
+- LanceDB：维度不一致静默 pad null；读出的 `vector` 是 **Arrow `Vector`**（`expected array, received Vector`）；`interface` 无隐式索引签名（TS2345/TS2769 → 用 `type`）；`connect()` 会自动建目录（测试必须用 `os.tmpdir()`）。
+- transformers.js：**`pipeline('text-classification')` 不支持 `text_pair`**（读源码确认）→ 用 `AutoTokenizer` + `AutoModelForSequenceClassification`；模型名要 ONNX 仓库 `Xenova/...`；`env.remoteHost` **不读任何环境变量**（镜像必须显式设）；`dtype` 选项类型是字面量联合（先写 `string` 被 `TS2322` 打回）。
+- 网络：本机 `huggingface.co` 直连超时（DNS 通、TCP 不通）；`hf-mirror.com` 可达但 429；**开 TUN 后 curl 与 Node `fetch` 都通**（Node 默认不认 `HTTPS_PROXY`，代理模式需 `--use-env-proxy`）。
+- 真实凭据：填进 `settings.yaml` 后**4 处测试变红**（config-loading / llm-factory / embedding-factory / splitter-factory）——「读真实配置文件」的测试只能断言「按配置值路由/透传」，不能断言具体取值。
+- 提交安全：填了真 key 的 `config/settings.yaml` **从未提交**（每次只 `git add` 指定文件）；现在 key 在 gitignored 的 `settings.local.yaml`。
+
+### 下一步
+
+- **课 3 · Ingestion 管线（spec C1~C14）**：`core/types.ts`（Document/Chunk/ChunkRecord）→ SHA256 幂等 → Loader（`unpdf`）→ DocumentChunker（调 libs splitter）→ Transform（ChunkRefiner / MetadataEnricher）→ ImageCaptioner（B8/B9 Vision LLM，spec 归在这里）→ DenseEncoder / SparseEncoder → BM25Indexer → VectorUpserter（调 libs vector_store）→ Pipeline 编排 + `scripts/ingest`。
+- 提醒：`data/` 已被 gitignore（含 `data/models/` 的 cross-encoder 权重）；`config/settings.local.yaml` 也已被忽略。

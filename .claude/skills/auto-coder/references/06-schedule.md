@@ -45,14 +45,14 @@
 
 ---
 
-### 课 2：Libs 可插拔层 🔶
+### 课 2：Libs 可插拔层 ✅
 
 - **目标**：`Base*` 接口 + Factory（LLM / Embedding / Splitter / VectorStore / Reranker / Evaluator），配置驱动切换。
 - **对应**：DEV_SPEC B1~B7。
 - **产出**：`src/libs/{llm,embedding,splitter,vector_store,reranker,evaluator}/*.ts`、对应 `tests/unit/*factory*.test.ts`。
 - **验收**：Fake provider 验证工厂路由；未知 provider 报可读错误；缺省 provider 不会静默兜底。
 - **测试**：`pnpm test -- tests/unit/llm-factory.test.ts`
-- **进度（2027-01-01）**：切片 1~8 已完成 —— 骨架 `provider_registry`+`errors`；**B1/B7.1/B7.2 LLM**（openai/deepseek/azure/ollama）；**B2/B7.3/B7.4 Embedding**（openai/azure/ollama）；**B3/B7.5 Splitter**（recursive）。`pnpm test` 13 files / 125 passed。**剩余**：B4+B7.6 VectorStore(LanceDB)、B5+B7.7/B7.8 Reranker、B6 Evaluator。提交 `728d7d9` / `237a1a1`。
+- **进度（2027-01-01，完成）**：切片 1~12 全部完成 —— 骨架 `provider_registry`+`errors`+`fetch`+`azure_config`+`ollama_http`；LLM（openai/deepseek/azure/ollama）；Embedding（openai/azure/ollama）；Splitter（recursive）；**VectorStore（lancedb，+ 首个 integration）**；**Reranker（none/llm/cross_encoder）**；**Evaluator（custom_metrics：hit_rate/MRR）**；另：配置模板与本地凭据分离 + 两个门控真机测试。`pnpm test` **26 files（24 passed / 2 skipped）/ 286 tests**；`typecheck` 0 错；`build` 15.55 KB。提交 `728d7d9`→`c220336`（+收口）。
 
 ---
 

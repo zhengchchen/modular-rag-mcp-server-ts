@@ -23,9 +23,9 @@
 
 | 项 | 值 |
 |---|---|
-| 最近提交 | `git log --oneline -1`（课 1 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
-| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server：initialize / tools/list / tools/call + 3 个占位工具）→ 课 2 🔶（Libs：注册表工厂 + LLM 4 provider + Embedding 3 provider + Splitter recursive；**还差** VectorStore/Reranker/Evaluator） |
-| 下一课 | 课 2 切片 9：B4 + B7.6 VectorStore（抽象 + 工厂 + LanceDB 与首个 integration roundtrip） |
+| 最近提交 | `git log --oneline -1`（课 2 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
+| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ **课 2 ✅（Libs 可插拔层 B1~B7 全落地：LLM 4 / Embedding 3 / Splitter recursive / VectorStore lancedb / Reranker none·llm·cross_encoder / Evaluator custom_metrics）** |
+| 下一课 | 课 3 · Ingestion 管线（spec C1~C14：`unpdf` 解析 → 切分 → Transform → Embedding → Upsert；SHA256 幂等 + SQLite 历史） |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定
@@ -91,6 +91,10 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | 凭据与模板分离：`config/settings.yaml`（**模板**，入库）+ `config/settings.local.yaml`（**本地覆盖**，gitignore）；`loadSettings()` 深合并后统一 zod 校验（`{ withLocal: false }` 可关） | 真实 api_key 不该进版本库；且模板一改，「读真实配置」的测试会连带变红（踩过 3 处：config-loading / llm-factory / embedding-factory / splitter-factory）——这类测试只能断言「按配置值路由/透传」，不能断言具体取值 |
 | 2027-01-01 | 需要网络的测试一律**门控**：`describe.skipIf(!process.env.RUN_MODEL_TESTS)`（cross-encoder 真模型）/ `RUN_LLM_TESTS`（真 LLM rerank） | 默认 `pnpm test` 必须秒过、不联网、不花钱；真机验证单独跑 |
 | 2027-01-01 | cross-encoder 默认 `dtype: 'q8'`（~23MB）+ 支持 `endpoint`（镜像）/ `localModelPath`（离线）；`HF_ENDPOINT` 也认 | 库默认 fp32 是 ~90MB；且 transformers.js 的 `env.remoteHost` **不读任何环境变量**，镜像必须显式设。本机已把权重放 `data/models/Xenova/ms-marco-MiniLM-L-6-v2/`（`data/` 忽略，不入库） |
+| 2027-01-01 | VectorStore 契约对外给 `distance` + `score` 两个字段，`scoreOf()` 只在基类换算；LanceDB 侧：`collection_name` = **表名**、metadata 存 **`metadata_json` 字符串列**、懒建表、`mergeInsert` 做幂等 upsert | 后端只能给距离；metadata 不定结构不锁 schema（代价：课 4 再加过滤）；LanceDB 只有 table 概念 |
+| 2027-01-01 | LanceDB **维度不一致静默 pad `null`** → 自己从 `table.schema()` 解析 `FixedSizeList[n]` 记住维度、写前拦截 | 实测往 3 维表写 2 维不报错、读回 `[1,0,null]`，等查询才炸太晚；有测试断言「报错 + count 不变」 |
+| 2027-01-01 | Reranker 工厂的注册表吃**上下文对象** `{cfg,llm,promptTemplate,scorer,…}`（不是 `cfg`）；Reranker **只排序不截断**；解析失败抛 `LibsError` | llm 后端跨配置段（要 `settings.llm` 造的 BaseLLM + prompt 文件），而 creator 只吃一个参数；回退与 `top_k` 截断属课 4 `CoreReranker`（D6） |
+| 2027-01-01 | Evaluator 用**批量签名** `evaluate(cases, options?)`；不支持的 metric 抛 `LibsError`；工厂 `createEvaluators()` 按 `evaluation.backends`（数组）返回数组、全有或全无 | hit_rate/MRR 是集合平均（聚合放 libs）；`faithfulness` 要 LLM-as-judge → 属 ragas/课 6；spec 的单条签名等价于 `evaluate([oneCase])` |
 
 ## 7. 环境注意
 
