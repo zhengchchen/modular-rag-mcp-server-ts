@@ -48,6 +48,18 @@ export interface QueryEngine {
   readonly coreReranker: CoreReranker;
 }
 
+/**
+ * 上层（MCP 工具 / 评估脚本 / 测试替身）只需要的**结构化**接口。
+ *
+ * 为什么另给一个 `Like` 而不是直接用 `QueryEngine`：`HybridSearch` / `CoreReranker` 有私有字段，
+ * TS 的类类型带 private 就**无法**被对象字面量满足 —— 测试想塞一个「只实现 search/rerank 的替身」
+ * 就必须走结构化接口（同 D5 的 `DenseRetrieverLike` / `SparseRetrieverLike` 的做法）。
+ */
+export interface QueryEngineLike {
+  readonly hybridSearch: { readonly search: HybridSearch['search'] };
+  readonly coreReranker: { readonly rerank: CoreReranker['rerank'] };
+}
+
 export async function createQueryEngine(
   settings: Settings,
   deps: QueryEngineDeps = {},

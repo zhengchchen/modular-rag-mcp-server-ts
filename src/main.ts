@@ -33,7 +33,8 @@ export async function main(settingsPath: string = DEFAULT_SETTINGS_PATH): Promis
     });
 
     const handler = new ProtocolHandler({ logger });
-    registerBuiltinTools(handler);
+    // 把同一份 settingsPath 交给工具：工具里懒加载的查询引擎读的是同一份配置
+    registerBuiltinTools(handler, { settingsPath });
 
     // 这里会一直挂着读 stdin，直到 Client 关闭连接（stdin EOF）才返回
     await startStdioServer(handler, logger);

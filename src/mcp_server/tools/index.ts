@@ -9,8 +9,22 @@ import { createListCollectionsTool } from '@/mcp_server/tools/list_collections';
 import { createQueryKnowledgeHubTool } from '@/mcp_server/tools/query_knowledge_hub';
 import type { ProtocolHandler } from '@/mcp_server/protocol_handler';
 
-export function registerBuiltinTools(handler: ProtocolHandler): ProtocolHandler {
-  handler.registerTool(createQueryKnowledgeHubTool());
+export interface RegisterBuiltinToolsOptions {
+  /**
+   * 配置文件路径：**主进程加载的是哪份配置，query 工具的默认引擎就用哪份**。
+   * 不传 → 工具按默认路径 `config/settings.yaml` 自己加载（单测 / 直接 new 的场景）。
+   */
+  readonly settingsPath?: string;
+}
+
+export function registerBuiltinTools(
+  handler: ProtocolHandler,
+  options: RegisterBuiltinToolsOptions = {},
+): ProtocolHandler {
+  const settingsPath = options.settingsPath;
+  handler.registerTool(
+    createQueryKnowledgeHubTool(settingsPath === undefined ? {} : { settingsPath }),
+  );
   handler.registerTool(createListCollectionsTool());
   handler.registerTool(createGetDocumentSummaryTool());
   return handler;
