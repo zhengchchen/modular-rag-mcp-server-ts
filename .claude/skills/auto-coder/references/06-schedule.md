@@ -45,13 +45,14 @@
 
 ---
 
-### 课 2：Libs 可插拔层 ⬜
+### 课 2：Libs 可插拔层 🔶
 
 - **目标**：`Base*` 接口 + Factory（LLM / Embedding / Splitter / VectorStore / Reranker / Evaluator），配置驱动切换。
 - **对应**：DEV_SPEC B1~B7。
 - **产出**：`src/libs/{llm,embedding,splitter,vector_store,reranker,evaluator}/*.ts`、对应 `tests/unit/*factory*.test.ts`。
 - **验收**：Fake provider 验证工厂路由；未知 provider 报可读错误；缺省 provider 不会静默兜底。
 - **测试**：`pnpm test -- tests/unit/llm-factory.test.ts`
+- **进度（2027-01-01）**：切片 1~8 已完成 —— 骨架 `provider_registry`+`errors`；**B1/B7.1/B7.2 LLM**（openai/deepseek/azure/ollama）；**B2/B7.3/B7.4 Embedding**（openai/azure/ollama）；**B3/B7.5 Splitter**（recursive）。`pnpm test` 13 files / 125 passed。**剩余**：B4+B7.6 VectorStore(LanceDB)、B5+B7.7/B7.8 Reranker、B6 Evaluator。提交 `728d7d9` / `237a1a1`。
 
 ---
 

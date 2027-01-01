@@ -92,6 +92,8 @@
 
 > **包管理器**：pnpm 10.32.1（`package.json` 的 `packageManager` 已锁定）。
 > **课 0 实测安装版本**：zod 4.6.7 / yaml 2.9.1 / typescript 5.9.3 / vitest 4.1.12 / tsx 4.23.16 / @types/node 24.19.5。
+> **课 1~2 实测安装版本**：@modelcontextprotocol/sdk 1.32.3（课 1）/ **openai 7.83.0**（课 2，B7.1~B7.4）/ **@langchain/textsplitters 1.0.2 + @langchain/core 1.5.7**（课 2，B7.5，后者是 peer）。
+> 课 2 剩余（B7.6 LanceDB）尚未安装 `@lancedb/lancedb@0.42.1`（+ peer `apache-arrow`）；`@huggingface/transformers`（B7.8）可能改用「注入 scorer + 懒加载」方案，装不装待切片 10 决定。
 > **环境备注**：本机 `~/.npmrc` 里原有上一家公司的内网 registry（已不可用），已改为官方源 `https://registry.npmjs.org/`。
 > pnpm 10 默认拦截依赖的 build scripts（`esbuild` 被忽略）；目前不影响 vitest，若日后报错执行 `pnpm approve-builds`。
 
@@ -110,7 +112,7 @@
 |---|---|---|---|---|
 | 0 | 工程骨架 + Settings | ✅ | `src/core/settings.ts`、`src/observability/logger.ts`、`src/main.ts`、`tests/unit/`（9 passed） | `docs/INTERVIEW_QA.md` 课 0（5 题） |
 | 1 | MCP 最小 Server | ✅ | `src/mcp_server/{protocol_handler,server}.ts`、`src/mcp_server/tools/*`（3 个工具，handler 为占位）、`tests/unit/{protocol-handler,mcp-tools}.test.ts`、`tests/e2e/mcp-client.test.ts`（33 passed） | `docs/INTERVIEW_QA.md` 课 1（5 题）、`docs/lessons/lesson-01.md` |
-| 2 | Libs 可插拔层 | ⬜ | — | — |
+| 2 | Libs 可插拔层 | 🔶 | **已落地**：`provider_registry` + `errors` + `fetch` + `azure_config` + `ollama_http`；`llm/`（base_llm + 工厂 + openai/deepseek/azure/ollama）；`embedding/`（base_embedding + 工厂 + openai/azure/ollama）；`splitter/`（base_splitter + 工厂 + recursive）→ `pnpm test` 13 files / 125 passed；**还差**：B4+B7.6 VectorStore(LanceDB)、B5+B7.7+B7.8 Reranker、B6 Evaluator | `docs/INTERVIEW_QA.md` 课 2（案例题已记 2 题，其余术后补） |
 | 3 | Ingestion 管线 | ⬜ | — | — |
 | 4 | 检索链路（BM25 / RRF / Rerank） | ⬜ | — | — |
 | 5 | 可观测性 Trace | ⬜ | — | — |

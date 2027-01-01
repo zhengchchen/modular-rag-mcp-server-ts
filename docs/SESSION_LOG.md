@@ -106,3 +106,50 @@
 
 - **课 2 · Libs 可插拔层（spec B1~B7）**：`BaseLLM/BaseEmbedding/BaseSplitter/BaseVectorStore/BaseReranker/BaseEvaluator` + 各自 Factory，配置驱动；用 Fake provider 验证工厂路由。
 - 待办提醒：本地领先远端若干 commit，需要时 `git push`；占位实现清单：`query_knowledge_hub`（课 4）、`list_collections`（E4）、`get_document_summary`（E5）。
+
+## 2027-01-01 · 会话 3：课 2 上半场（Libs 可插拔层：LLM / Embedding / Splitter）
+
+> 课 2 **尚未结束**（约 70%）：`LEARNING_PLAN.md §7` 记为 🔶。按「批 1 / 批 2」两批提交，本次已完成切片 1~8。
+
+### 交付
+
+| 切片 | 内容 | 提交 |
+|---|---|---|
+| 1 | 共用骨架：`libs/provider_registry.ts`（可注入、不兜底、统一 async）+ `libs/errors.ts`（LibsError / UnsupportedProviderError / ProviderConfigError / ProviderCallError + `statusOfError` / `describeProviderError`） | `728d7d9` |
+| 2 | **B1**：`llm/base_llm.ts`（ChatMessage/Options/Usage/Response + abstract BaseLLM）+ `llm/llm_factory.ts` | 同上 |
+| 3a/3b | **B7.1**：`openai_llm`（OpenAI/DeepSeek 共用一份）+ `azure_llm`（api-key + `/deployments/{名}` + api-version）+ 注册 openai/deepseek/azure | 同上 |
+| 4 | **B7.2**：`ollama_llm`（`/api/chat`，`AbortSignal.timeout`，zod 校验响应） | 同上 |
+| 5 | **B2**：`embedding/base_embedding.ts`（含 `embedOne` 共享实现）+ `embedding_factory` | 同上 |
+| 6 | **B7.3**：`openai_embedding` + `azure_embedding`（同一份实现，注入 client）；抽 `libs/azure_config.ts` | 同上 |
+| 7 | **B7.4**：`ollama_embedding`（`/api/embed` + 契约校验）；抽 `libs/ollama_http.ts` 与 LLM 共用 | 同上 |
+| 8 | **B3 + B7.5**：`splitter/base_splitter`（构造器校验）+ `splitter_factory` + `recursive_splitter`（markdown 分隔符 + 代码块占位符保护） | `237a1a1` |
+
+**验证**：`pnpm test` → **13 files / 125 passed**（会话开始 33 passed）；`typecheck` 0 错；`pnpm build` 仍产出 `dist/index.js`（14.5KB，未接 cli）。
+**新依赖**：`openai@7.83.0`；`@langchain/textsplitters@1.0.2` + `@langchain/core@1.5.7`（peer）。
+
+### 关键结论（已写入 `AGENTS.md` ADR 表 + `docs/INTERVIEW_QA.md` 课 2）
+
+1. 抽象用 `abstract class`：能放共享实现（`embedOne`、`isEmpty`）与基类统一校验（chunk_size/overlap）；TS 结构化类型让 Fake 兼容。
+2. 工厂 = 纯函数 + 可注入 `ProviderRegistry`（不是静态类/单例）→ 测试隔离；未知 provider 一律报错、**不静默兜底**（只有 `rerank.backend: none` 这类显式配置算合法回退）。
+3. 工厂统一 `async`、只吃子配置段（`settings.llm` / `settings.embedding` / `settings.ingestion`）。
+4. **Libs 层参数名与 settings.yaml 同名（snake_case）**；函数名/局部变量仍 camelCase。
+5. Azure 下 `model` 即部署名；Azure 必填 `api_key/endpoint/api_version`（`missingAzureFields` 共享）。
+6. provider 差异收敛在**工厂阶段**（构造 client），`chat()/embed()` 复用同一份；Ollama 协议不同 → 单独实现但共用 `ollama_http.ts`。
+7. 错误两类 + 统一脱敏出口（`describeProviderError` 把 api_key 抹成 `***`）。
+8. Splitter 的配置段是 `settings.ingestion`、选型键是 `cfg.splitter`（唯一「配置段名 ≠ 组件名」）。
+9. 代码块保护用「占位符先藏后放」，并接受「含代码块的 chunk 超 `chunk_size`」（契约第 3 条显式例外，测试钉住）。
+
+### 踩坑 / 被工具打回的地方
+
+- **tsc `TS2561`**：`ChatOptions` 写成 `maxTokens`，而 settings 用 `max_tokens` → 顺手定下「同名原则」（第 4 条）。
+- **`RequestInfo` 是 DOM 类型**（本项目只有 ES2023 + node 类型）→ 改用 `Parameters<typeof fetch>[0]`。
+- **Ollama Embedding 契约校验挡住错误夹具**：测试只传 1 条文本、桩返回 2 条向量 → 报「返回条数（2）与输入条数（1）不一致」，改测试数据（校验是对的）。
+- **测试断言写错**：代码块测试写成 `expect(fences).toBe(0)`，但「完整代码块 = 2 个围栏」也是对的 → 改成 `% 2 === 0`。
+- **`@langchain/textsplitters` 的 JS 版 ≠ Python 版**（本次最大收获）：JS 版 `getSeparatorsForLanguage('markdown')` **不含 `"\n# "`** 且无代码块保护；`splitOnSeparator` 会把分隔符转义成字面量 → 不支持正则分隔符。已用「打印分隔符表 + 反例实验 + 源码行号」实证，并写进 `INTERVIEW_QA` 课 2 Q1/Q2。
+- pnpm 10 仍提示 `Ignored build scripts: esbuild`（不影响）。
+
+### 下一步
+
+- **切片 9**：`B4 + B7.6 VectorStore` —— `BaseVectorStore`（upsert/query/getByIds/delete，`VectorRecord` 属 libs 层）+ 工厂 + 内存 Fake 契约测试 + `@lancedb/lancedb` 首个 `tests/integration/` roundtrip（临时目录）。
+- 之后：切片 10 Reranker（B5 + B7.7 LLM reranker + B7.8 cross-encoder，后者可能走「注入 scorer + 懒加载 transformers」）、切片 11 Evaluator（B6 + CustomEvaluator hit_rate/MRR）、切片 12 收口（`LEARNING_PLAN §7` 课 2 → ✅、`docs/lessons/lesson-02.md`、补题、`06-schedule.md` 勾选）。
+- 远端仍领先若干 commit（`git push` 由用户按需执行）。

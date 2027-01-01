@@ -81,4 +81,59 @@
 
 ---
 
-<!-- 课 2 起，逐节追加 -->
+## 课 2 · Libs 可插拔层（🔶 进行中）
+
+> 已落地：ProviderRegistry 骨架、LLM（4 provider）、Embedding（3 provider）、Splitter（recursive）。
+> VectorStore / Reranker / Evaluator 落地后在复盘时补齐本节题目。
+
+**Q1（案例题）：AI / 文档说「LangChain 内置的 `\n#{1,6} ` 已处理一到六级标题，代码块保护也已经内置」——你怎么判断它对不对？**
+
+- 一句话答案：**不背结论，看安装版本里的源码 + 用最小脚本跑一遍**。实测这两条对我们装的 **JS 版** `@langchain/textsplitters@1.0.2` 都不成立 —— 那是 **Python 版** LangChain 的实现。
+- 结合代码：`src/libs/splitter/recursive_splitter.ts:22-26` 的 `MARKDOWN_SEPARATORS`（自己前置 `'\n# '`）、`recursive_splitter.ts:28-46` 的「代码块保护」占位符逻辑。
+- 证据 1（分隔符表长什么样）：`RecursiveCharacterTextSplitter.getSeparatorsForLanguage('markdown')` 实际返回
+  `["\n## ", "\n### ", "\n#### ", "\n##### ", "\n###### ", "```\n\n", "\n\n***\n\n", "\n\n---\n\n", "\n\n___\n\n", "\n\n", "\n", " ", ""]`
+  → **没有 `"\n# "`**，也没有正则形式 `"\n#{1,6} "`（源码 `dist/text_splitter.js:387-400`）。
+- 证据 2（为什么 JS 用不了正则分隔符）：`splitOnSeparator()` 在 `keepSeparator: true` 时把分隔符**转义成字面量**再拼正则（`dist/text_splitter.js:27-33`），所以 Python 那套 `"\n#{1,6} "` 正则在 JS 里根本不生效。
+- 证据 3（反例实验，证明 `'\n# '` 不是冗余）：构造「标题前正文刚好把一块填满」的 Markdown（chunk_size=120, overlap=0）：
+  - 只用内置分隔符 → chunk #0 的**结尾**是 `…\n# 一级标题乙`，chunk #1 成了没有标题的纯正文 ❌
+  - 前置 `'\n# '` → chunk #1 的**开头**是 `# 一级标题乙\n…` ✅
+- 证据 4（代码块保护必须自己做）：只用内置 markdown 分隔符切「代码块比 chunk_size 长」的文档 → 切出 4 块，其中 2 块的围栏（三反引号）次数是 **1**（单边围栏 = 代码块被拦腰切开）。内置的 `"```\n\n"` 只是个普通分隔符，**没有任何"围栏内不许切"的逻辑**。（Python 版同样不保护：它的 `"```\n"` 只是让围栏行成为边界，超长代码块仍会被 `"\n\n"` / `"\n"` 继续切。）
+- 追问 / 陷阱：
+  - **Python 与 JS 的 LangChain 不是一套实现**：Python 用 `re.split`（分隔符可为正则），JS 转义成字面量。看文档 / 博客 / 问 AI 时必须说清**语言 + 版本**，否则结论会错位。
+  - 最快验证路径：去 `node_modules` 里 grep 出真实的分隔符表，或直接 `console.log(getSeparatorsForLanguage('markdown'))`，成本 30 秒。
+  - 「它说不会切代码块」→ 造一个**比 chunk_size 更长**的围栏块跑一次，数每块里三反引号出现次数的**奇偶**：奇数次 = 被切开了。
+  - 面试表达要点：不是「AI 说错了」这种情绪判断，而是**给出可复现的证据**（打印分隔符表 + 反例实验 + 源码行号）——这才是工程判断力。
+
+**Q2：代码块保护为什么用「占位符」而不是「切完再合并修复」？**
+
+- 一句话答案：切之前把每个围栏块替换成**不含任何分隔符**的占位符（`\u0000CODEBLOCK0\u0000`），递归切分就切不到它；切完按序号还原。比「切完检测围栏奇数再往后合并」简单，也不会因拼接引入额外字符。
+- 结合代码：`recursive_splitter.ts:28-46` —— `FENCED_BLOCK_RE = /```[\s\S]*?```/g` 抓整块 → `protectCodeBlocks()` 替换 → `splitText()` 切完 → `restoreCodeBlocks()` 还原。
+- 代价（必须主动说清）：含代码块的 chunk 会**超过 chunk_size** —— 这是 `BaseSplitter` 契约第 3 条的显式例外（"单个不可再分片段本身超长"）。测试 `tests/unit/recursive-splitter-library.test.ts` 里专门断言 `codeChunk.length > 120`，防止以后有人把它当 bug "修掉"。
+- 追问 / 陷阱：占位符本身比 chunk_size 还长时，会被字符级切分切断 → 还原失败、chunk 里残留 `\u0000`；所以另有一条用例断言「chunk 里不残留 `\u0000`」。
+
+**Q3：怎么做到「改一行配置就换 LLM / Embedding / 切分策略」？注册表为什么要做成可注入的？**
+
+- 一句话答案：**抽象基类 + 配置驱动工厂 + 注册表（名字 → 创建函数）**；工厂第二个参数允许注入注册表，测试用 Fake 表、生产用默认表，互不污染。
+- 结合代码：`src/libs/provider_registry.ts`（`register / create / has / names`，未注册就抛 `UnsupportedProviderError` 并列出已支持项）；`llm_factory.ts` 的 `defaultLLMRegistry.register('deepseek'|'openai'|'azure'|'ollama', …)`；`createLLM(cfg, registry = defaultLLMRegistry)`。
+- 为什么不静默兜底：默认表为空时 `createLLM(任何名字)` 直接报错（有测试钉住「空表不兜底」「部分注册也不兜底」）。**只有显式配置**（如 `rerank.backend: none`）才算合法回退。
+- 追问 / 陷阱：为什么不写成 `class LLMFactory { static create() }` 或模块级单例？→ vitest 同进程共享模块状态，一个测试 `register('fake')` 会污染其它测试；函数 + 可注入注册表天然隔离（测试断言 `defaultLLMRegistry.has('fake') === false`）。
+
+**Q4：为什么抽象用 `abstract class` 而不是纯 `interface`？举你自己代码里的实际收益。**
+
+- 一句话答案：abstract class 能装**共享实现**和**基类统一校验**，interface 只能定形状；TS 是结构化类型，Fake 类只要形状对就兼容，两边的好处都拿到。
+- 结合代码（两处实打实的收益）：
+  1. `src/libs/embedding/base_embedding.ts` 的 `embedOne()` —— 把「单条包成长度 1 的批量再取第 0 个」只写一次，并且对「违反契约返回空结果」的实现给出带 provider 名的可读错误。
+  2. `src/libs/splitter/base_splitter.ts` 的构造器 —— 统一校验 `chunk_size > 0` 且 `0 ≤ chunk_overlap < chunk_size`（overlap ≥ size 会让切分原地打转），三个策略都不用重写。
+- 追问 / 陷阱：抽象类不能被 `new`（仓库里用 `// @ts-expect-error new BaseLLM()` 这类用例让 **tsc 而非注释**守契约）；`noImplicitOverride` 打开后覆写父类方法必须写 `override`（`EmptyResultEmbedding`）。
+
+**Q5：provider 代码要打 HTTP，你怎么测才既不打网络又能证明「请求形状对」？为什么不用 `vi.mock('openai')`？**
+
+- 一句话答案：SDK 与我们的 provider 都支持**注入 `fetch`**（`new OpenAI({ fetch })` 是官方选项），测试里换成一个「记录请求 + 回放响应」的桩；这样 **SDK 的请求组装逻辑仍然真实执行**，只把网络那一层换掉。
+- 结合代码：`tests/fixtures/stub_fetch.ts` 的 `stubFetch(status, payload)` 返回 `{ fetch, requests }`，`requests[0]` 里有 `url / method / headers / body`；用例断言 `Authorization: Bearer`、`api-key` 头、`/deployments/{部署名}`、`max_tokens` 透传、`options.num_predict` 映射等。
+- 为什么不用 `vi.mock('openai')`：那会把「SDK 怎么拼 URL/body」也跳过，测的就只剩 mock 对 mock；也不用 nock/msw —— 零依赖即可覆盖，且 Node 18+ 自带 `Response` / `Headers` / `AbortSignal.timeout`。
+- 追问 / 陷阱：超时怎么测？给一个「只在 abort 时才 reject」的 `fetch` 桩 + `timeout_ms: 10`，断言错误消息含「超时」和 `10ms`。脱敏怎么测？故意让服务端在 401 消息里回显 api_key，断言最终 `ProviderCallError.message` **不含** key。
+
+---
+
+<!-- 课 2 其余题目（VectorStore / Reranker / Evaluator）在切片 9~12 完成后补齐 -->
+<!-- 课 3 起，逐节追加 -->

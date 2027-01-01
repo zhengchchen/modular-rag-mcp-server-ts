@@ -24,8 +24,8 @@
 | 项 | 值 |
 |---|---|
 | 最近提交 | `git log --oneline -1`（课 1 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
-| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server：initialize / tools/list / tools/call + 3 个占位工具） |
-| 下一课 | 课 2 · Libs 可插拔层（spec B1~B7） |
+| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server：initialize / tools/list / tools/call + 3 个占位工具）→ 课 2 🔶（Libs：注册表工厂 + LLM 4 provider + Embedding 3 provider + Splitter recursive；**还差** VectorStore/Reranker/Evaluator） |
+| 下一课 | 课 2 切片 9：B4 + B7.6 VectorStore（抽象 + 工厂 + LanceDB 与首个 integration roundtrip） |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定
@@ -78,6 +78,16 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2026-12-27 | 用 `validateSettings(raw)` 代替 `validate_settings(settings)` | zod 是 parse 即校验；职责等价 |
 | 2026-12-27 | 测试文件 `config-loading.test.ts` ↔ spec `test_config_loading.py` | TS/vitest 命名约定 |
 | 2026-12-27 | 删除所有未实现的占位空目录与 21 个 `.gitkeep`，**目录实现到哪建到哪**（`logs/`、`data/`、`cache/` 等运行时目录由代码需要时自行创建） | 课 0 实际只用到 `src/core`、`src/observability`、`tests/unit`；预建 20+ 空目录纯噪音 |
+| 2027-01-01 | 抽象用 **`abstract class`**（不是纯 `interface`） | 能放共享实现（`BaseEmbedding.embedOne`、`BaseSplitter.isEmpty`）与基类构造器统一校验（chunk_size/overlap）；TS 结构化类型让测试 Fake 天然兼容 |
+| 2027-01-01 | 工厂 = **纯函数 + 可注入 `ProviderRegistry`**（不是 `XxxFactory` 静态类，也不是模块级单例） | 测试注入 Fake 表不污染生产表（vitest 同进程）；未知 provider 一律抛错、不静默兜底 |
+| 2027-01-01 | 工厂统一 **async**、只吃**子配置段**（`settings.llm` / `settings.embedding` / `settings.ingestion`） | 真实后端初始化有 IO（lancedb、读 prompt）；测试不必拼完整 Settings |
+| 2027-01-01 | Libs 层**参数名与 `config/settings.yaml` 同名**（snake_case，如 `max_tokens`）；函数名/局部变量仍 camelCase | 同一概念不出现两个名字（课 2 被 tsc `TS2561` 抓过一次 `maxTokens` vs `max_tokens`） |
+| 2027-01-01 | Azure 下 `settings.llm.model` / `settings.embedding.model` **即部署名** | Azure 靠部署名定位模型，不额外造 `deployment_name` 字段 |
+| 2027-01-01 | provider 差异收敛在**工厂阶段**，`chat()/embed()` 逻辑只写一份 | `OpenAICompatibleLLM/Embedding` 接收注入的 `OpenAI`/`AzureOpenAI` client；Ollama 协议不同单独实现，但共用 `libs/ollama_http.ts` |
+| 2027-01-01 | 错误分两类 + 统一脱敏出口 | `ProviderConfigError`（构造期 fail-fast） / `ProviderCallError`（运行期，带 provider + status）；`describeProviderError()` 把 api_key 抹成 `***` |
+| 2027-01-01 | Splitter 的配置段是 **`settings.ingestion`**、选型键是 **`cfg.splitter`** | 六个组件里唯一「配置段名 ≠ 组件名」（没有单独的 `splitter:` 段） |
+| 2027-01-01 | 代码块保护用**占位符先藏后放**，并接受「含代码块的 chunk 超 chunk_size」 | `@langchain/textsplitters` JS 版 markdown 分隔符**不含 `"\n# "`** 且**无围栏意识**（实测）；补 `'\n# '` + 占位符，代价写成契约第 3 条的显式例外并有测试钉住 |
+| 2027-01-01 | **第三方库行为：先看安装版本的源码 + 最小实验，再采信文档/AI 结论** | 同一库 Python 与 JS 实现不同（Python 分隔符可是正则；JS 会转义成字面量） |
 
 ## 7. 环境注意
 
