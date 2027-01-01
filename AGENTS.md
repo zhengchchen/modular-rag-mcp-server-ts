@@ -105,6 +105,12 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | C13 **只管登记**（字节由 C3 `PdfLoader` 写到 `images_dir/{collection}/…`）；单类 `SQLiteImageStorage`（不造抽象层）；`pathFor` 只给目录约定 | spec 没说要换后端（C2 抽抽象是因为 spec 明说可能换 Redis/PG）；表结构照 spec 原样抄，它是契约不是实现细节 |
 | 2027-01-01 | C11/C12/C13 都提供**孤儿清理钩子**（`removeByChunkIds` / `deleteByDocHash` / store 的 `deleteByIds`），但是否调用留给 C14 决定 | 先把手边的刀磨好，削不削（文档变更后清旧块）属于 pipeline 的策略 |
 | 2027-01-01 | `collection` 名走 `assertCollectionName`（`[A-Za-z0-9][A-Za-z0-9._-]*`，禁 `..`） | 它被拼进文件路径（`bm25/{collection}.json`、`images/{collection}/`），而来源是 CLI/工具参数 → 路径穿越 |
+| 2027-01-01 | C14 幂等检查放**最前面**（算完 SHA256 就决定 skip），`force` 才重跑；`skipped` 的 `chunk_count` 读历史而不是 0 | embedding 按 token 计费，跳过必须发生在编码之前；历史里已经记着上次切了多少块 |
+| 2027-01-01 | C14 阶段失败 → `markFailed` + 抛 `IngestionError{stage}`（`load/split/transform/encode/store`）；**只有最后才 markSuccess** | `shouldSkip` 只在 success 时为真 → 失败必须能重试；带 stage 的异常让排障第一句就能问「哪一段坏了」 |
+| 2027-01-01 | C14 `createIngestionPipeline(settings, deps?)` **按需造客户端**：embedding/vector store 必造，LLM 只在 `use_llm` 为真时造，Vision 只在 `image_captioning.enabled` 时造 | 别让「没配 api_key」挡住不需要它的路径（默认配置里 LLM/Vision 都是关的） |
+| 2027-01-01 | C14 **v1 不做孤儿清理**（文档变了会留旧 chunk id）；钩子（`removeByChunkIds`/`deleteByDocHash`）已备好，等课 4 有「按 metadata 查」的接口再决定 | 清理需要「按 source_path 反查旧 chunk_id」，而 `BaseVectorStore` 目前只有按 id 查；宁可不删，不能瞎删 |
+| 2027-01-01 | C15 CLI 逻辑全在 `runIngestCli(argv, deps)`（返回退出码、不调 `process.exit`），底部才判断「是不是被直接执行」 | e2e 要能注入 Fake embedding / 内存向量库（不联网不花钱），同时命令行真跑不受影响 |
+| 2027-01-01 | C15 退出码有语义：`0` 全成功 / `1` 有文件失败（continue 其余）/ `2` 参数或配置错；目录展开**过滤**未知扩展名，显式传的文件**不过滤** | 批量摄取坏一个不能全崩；目录里的 `.DS_Store` 不该刷一屏报错，但用户点名的文件要给出「已支持列表」的明确错误 |
 
 ## 7. 环境注意
 
