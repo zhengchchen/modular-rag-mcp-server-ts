@@ -17,9 +17,16 @@ import { createVisionLLM } from '@/libs/vision/vision_factory';
 
 const enabled = process.env.RUN_VISION_TESTS === '1';
 
-/** 1×1 的 PNG（最小合法图；只为证明「能调通」，不测画质） */
+/**
+ * 1×1 的 PNG（最小合法图；只为证明「能调通」，不测画质）。
+ *
+ * ⚠️ 这张图必须能被服务端**严格解码**：早先用的那串（IDAT 的 Adler-32 校验和对不上，
+ * 实测 `zlib.decompress` 报 “incorrect data check”）会被 DeepSeek 拒：
+ * `400 ... You have uploaded an invalid image. The image data is corrupted or truncated`。
+ * 所以这里改成按 PNG 规范（IHDR + IDAT + IEND，逐块 CRC 正确）现算出来的一张。
+ */
 const TINY_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AH+9Cr0AAAAAElFTkSuQmCC';
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4YWPzHwAFUAJA1CVDXgAAAABJRU5ErkJggg==';
 
 describe.skipIf(!enabled)('C7 · Vision 真机端到端', () => {
   it(
