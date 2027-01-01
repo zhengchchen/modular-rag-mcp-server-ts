@@ -123,6 +123,7 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | `fusion_algorithm` 只实现 `rrf`，出现其它值 **fail-fast 抛错**，不写没数据支撑的 `weighted_sum` | 没实现的分支静默降级 = 骗调用方；等课 6 有指标了再落地 |
 | 2027-01-01 | `pnpm query` 退出码 **0 有命中 / 1 检索失败或 0 命中 / 2 参数或配置错**；结果 JSON Lines 走 stdout、诊断走 stderr，`--verbose` 打 `TraceContext` | 与 C15 ingest 同一套语义；「0 命中」给 1 才能被脚本判断（stderr 同时提示先 `pnpm ingest`） |
 | 2027-01-01 | 查询链路装配放 `createQueryEngine(settings, deps)`（与 `createIngestionPipeline` 对称） | 「哪个配置造哪个对象」是领域知识，写在脚本里下一个调用方（MCP 工具 / 课 6 评估）就得抄一遍 |
+| 2027-01-01 | **已知上限（课 4 复盘）**：metadata 过滤只在**融合之后**做 → 过滤选择性很高时（如 `doc_type=pdf` 仅占 1%）会浪费候选、可能不足 `top_k` 甚至 0 命中 | 下推需要改课 2 契约（`VectorQueryOptions` 加 `filter`）+ LanceDB 把 `collection`/`doc_type` 提升为列（**不能**对 `metadata_json` 做子串 LIKE）+ Fake/契约测试同步；`applyMetadataFilters` 永远保留做兜底。已排到**课 5 之后**再动（详见 `docs/lessons/lesson-04.md` 第五节） |
 
 ## 7. 环境注意
 

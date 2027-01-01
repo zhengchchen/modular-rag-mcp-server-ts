@@ -99,3 +99,16 @@ score(tf, dl) = idf * (tf*(k1+1)) / (tf + k1*(1 − b + b*dl/avgdl))
 | 3 | spec 的 IDF 会出负分，你怎么处理？ | 换 Lucene 恒正版，**只改打分侧不动索引**（索引是课 3 契约） |
 | 4 | 检索任一路挂了怎么办？ | `Promise.allSettled` + 丢掉失败路（降级）；两路都挂才抛 |
 | 5 | rerank 挂了 / 超时怎么保证不影响返回？ | 回退融合顺序 + `fallback: true` + 原因 + warn 日志 |
+
+## 五、已知上限 / 待优化（复盘时明确记下的）
+
+1. **metadata 过滤是「后置」，选择性很高时会被浪费候选**
+   - 现状：`dense_top_k=20 / sparse_top_k=20 → 融合 → 过滤 → 截断 fusion_top_k=10`。若过滤条件很挑（如 `doc_type=pdf` 只占语料 1%），20 条候选里可能一条都不合格 → 返回不足 `top_k`，甚至 0 命中（`pnpm query` 退出码 1）。
+   - 为什么现在只能后置：`VectorQueryOptions` 只有 `{ topK }`（课 2 契约 4：后端只按相似度取 top-k）；C11 的 BM25 索引里**没有任何 metadata**（只有 `{idf, df, postings:[{chunk_id, tf, doc_length}]}`）。注：`collection` 这一维在稀疏路**已经是前置**（索引按集合分文件）。
+   - 若将来要下推：① `VectorQueryOptions` 加 `filter`；② LanceDB 侧把 `collection` / `doc_type` **提升为独立列**再用 `.where()`（**不要**用 `metadata_json LIKE '%…%'`，子串匹配会误命中）；③ InMemory Fake 同步 + 契约测试加两条；④ `applyMetadataFilters` **保留**作为正确性兜底（前置是优化，后置是保证）。
+   - 零契约改动的临时缓解：有 `filters` 时把 `dense_top_k` / `sparse_top_k` 放大（如 ×5）再滤。
+   - 结论：已记入 `AGENTS.md §6` ADR 的「已知上限」，**排在课 5（Trace）之后再做**（它会碰课 2 的表结构）。
+2. **`chunk.id` 不含 `collection`**：同一文件摄取进两个集合会互相覆盖（切片 4.3 的代价，测试写明）。
+3. **`weighted_sum` 融合未实现**：`fusion_algorithm` 配非 `rrf` 会 fail-fast 抛错（不静默降级）。
+4. **`rerank.timeoutMs` 不在配置里**：目前只能是构造参数；`pnpm query` 未设置它（超时行为只在单测覆盖）。
+5. **查询侧没做缓存**：同一 query 重复会重复 embed（真机 ~290ms/次）—— 属课 5/6 之后的事。
