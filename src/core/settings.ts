@@ -57,6 +57,15 @@ const VectorStoreSettingsSchema = z.object({
   collection_name: z.string().min(1).default('knowledge_hub'),
 });
 
+/**
+ * 检索配置段（课 4 D3 起用）。
+ *
+ * `k1` / `b` 是 **BM25 打分公式的两个超参**（课 4 新增）：
+ *  - `k1`：词频饱和系数。越大 → 同一个词出现更多次的收益越「不值钱」得慢（经典取值 1.2~2.0）；
+ *  - `b`：长度归一化强度。0 = 不按长度归一（长 chunk 天然占便宜），1 = 完全归一（经典取值 0.75）。
+ * 为什么进配置而不写死在代码里：调参是评估（课 6）的日常动作，改代码常量等于「调参 = 发版」。
+ * 为什么给默认值：它们不是「选哪个后端」，绝大多数人不需要动。
+ */
 const RetrievalSettingsSchema = z.object({
   sparse_backend: z.enum(['bm25']).default('bm25'),
   fusion_algorithm: z.enum(['rrf', 'weighted_sum']).default('rrf'),
@@ -64,6 +73,8 @@ const RetrievalSettingsSchema = z.object({
   sparse_top_k: z.number().int().positive().default(20),
   fusion_top_k: z.number().int().positive().default(10),
   rrf_k: z.number().int().positive().default(60),
+  k1: z.number().positive().default(1.2),
+  b: z.number().min(0).max(1).default(0.75),
 });
 
 const RerankSettingsSchema = z.object({

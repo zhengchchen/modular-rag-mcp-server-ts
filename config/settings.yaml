@@ -42,6 +42,9 @@ retrieval:
   sparse_top_k: 20
   fusion_top_k: 10
   rrf_k: 60
+  # 课 4 D3 · BM25 打分的两个超参（调参是评估的日常动作，所以放配置而不是代码常量）
+  k1: 1.2                       # 词频饱和系数（经典 1.2~2.0，必须 > 0）
+  b: 0.75                       # 长度归一化强度（0 = 不归一，1 = 完全归一，取值 [0,1]）
 
 rerank:
   backend: none           # none | cross_encoder | llm
