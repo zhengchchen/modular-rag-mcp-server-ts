@@ -21,6 +21,8 @@ coverage/
 .env.local
 .env.*.local
 secrets.yaml
+config/settings.local.yaml
+config/settings.local.yml
 config/test_credentials.yaml
 config/settings.yaml.qa_backup
 config/settings.yaml.bak

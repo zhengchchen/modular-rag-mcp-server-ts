@@ -7,7 +7,7 @@
  * 3. fail-fast：缺字段 / 非法值在启动时立刻抛 SettingsError，且错误信息包含字段路径
  *    （例如 embedding.provider），满足 A3 的验收标准。
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
@@ -139,8 +139,8 @@ export function validateSettings(raw: unknown): Settings {
   return result.data;
 }
 
-/** 读文件 → 解析 YAML → 校验，任何一步失败都抛 SettingsError */
-export function loadSettings(path: string | URL): Settings {
+/** 读文件 → 解析 YAML（任何一步失败都抛 SettingsError，消息带文件路径） */
+function readYamlFile(path: string | URL): unknown {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -148,9 +148,8 @@ export function loadSettings(path: string | URL): Settings {
     throw new SettingsError(`无法读取配置文件：${String(path)}`, [String(path)], { cause });
   }
 
-  let raw: unknown;
   try {
-    raw = parseYaml(text);
+    return parseYaml(text);
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     throw new SettingsError(
@@ -159,6 +158,70 @@ export function loadSettings(path: string | URL): Settings {
       { cause },
     );
   }
+}
 
-  return validateSettings(raw);
+// ---------------------------------------------------------------------------
+// 4. 本地覆盖（凭据不入库）：config/settings.yaml（模板）+ config/settings.local.yaml（本地）
+// ---------------------------------------------------------------------------
+
+/** 本地覆盖文件路径规则：`config/settings.yaml` → `config/settings.local.yaml` */
+export function localSettingsPath(path: string): string {
+  return /\.ya?ml$/i.test(path) ? path.replace(/\.ya?ml$/i, '.local.yaml') : `${path}.local.yaml`;
+}
+
+function localPathOf(path: string | URL): string | URL {
+  if (path instanceof URL) {
+    const name = path.pathname.split('/').pop() ?? 'settings.yaml';
+    return new URL(localSettingsPath(name), path);
+  }
+  return localSettingsPath(path);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 深合并：**普通对象逐层合并，其余（标量 / 数组 / null）整体替换**。
+ * 为什么数组不合并：`evaluation.metrics: [hit_rate]` 想删掉某项时，
+ * 「合并」会让旧值删不掉；替换语义才符合「本地覆盖」的直觉。
+ */
+export function mergeConfig(base: unknown, override: unknown): unknown {
+  if (!isPlainObject(base) || !isPlainObject(override)) {
+    return override;
+  }
+  const merged: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    merged[key] = key in base ? mergeConfig(base[key], value) : value;
+  }
+  return merged;
+}
+
+export interface LoadSettingsOptions {
+  /**
+   * 是否合并同目录的 `*.local.yaml`（真实凭据放那儿）。默认 true。
+   * 只想读这一个文件时传 `{ withLocal: false }`（测试常用）。
+   */
+  readonly withLocal?: boolean;
+}
+
+/**
+ * 读文件 →（可选）合并本地覆盖 → 解析 YAML → 校验，任何一步失败都抛 SettingsError。
+ *
+ * 分离管理的理由：`config/settings.yaml` 是**模板**（占位值、可入库、可 review），
+ * 真实 api_key 放 `config/settings.local.yaml`（gitignore）。合并后**统一校验一次**，
+ * 所以「本地写错字段」照样 fail-fast 并指出字段路径。
+ */
+export function loadSettings(path: string | URL, options: LoadSettingsOptions = {}): Settings {
+  const base = readYamlFile(path);
+  if (options.withLocal === false) {
+    return validateSettings(base);
+  }
+
+  const localPath = localPathOf(path);
+  if (!existsSync(localPath)) {
+    return validateSettings(base);
+  }
+
+  return validateSettings(mergeConfig(base, readYamlFile(localPath)));
 }

@@ -51,11 +51,27 @@ pnpm start         # node dist/index.js
 
 ## 配置
 
-唯一配置文件是 `config/settings.yaml`（字段契约见 `DEV_SPEC.md` 3.3.5），全系统只有 `src/core/settings.ts` 读它：
+**模板 + 本地覆盖** 两份文件（字段契约见 `DEV_SPEC.md` 3.3.5），全系统只有 `src/core/settings.ts` 读它们：
 
+| 文件 | 是否入库 | 放什么 |
+|---|---|---|
+| `config/settings.yaml` | ✅ 入库（模板） | 结构 + 占位值（`api_key: YOUR_API_KEY_HERE`），可 review |
+| `config/settings.local.yaml` | ❌ `.gitignore` | **真实凭据与本地差异**（只写要覆盖的字段，例如 `llm.provider/model/api_key`） |
+
+最小示例（`config/settings.local.yaml`）：
+
+```yaml
+llm:
+  provider: deepseek
+  model: deepseek-flash
+  api_key: sk-xxxxxxxx
+```
+
+- **合并规则**：`loadSettings()` 自动合并同目录的 `*.local.yaml` —— 普通对象**深合并**，数组 / 标量 / `null` **整体替换**；合并后**统一校验一次**（所以本地写错字段照样 fail-fast，错误带字段路径）。
 - **fail-fast**：缺字段 / 非法值在启动时立刻抛 `SettingsError`，错误信息带字段路径（例如 `embedding`、`llm.provider`）。
 - **required vs default**：「选择类」（`provider` / `backend` / `persist_directory`）必须显式给；「调参类」（`rrf_k`、`top_k`、`chunk_size`）有默认值。
 - **日志一律 stderr**：stdout 只留给 MCP 的 JSON-RPC 消息（课 1 起已生效，`tests/e2e/mcp-client.test.ts` 有用例守着）。
+- 只想读单个文件：`loadSettings(path, { withLocal: false })`（测试用）。
 
 ## 目录结构（当前真实存在）
 

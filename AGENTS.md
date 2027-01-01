@@ -88,6 +88,9 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | Splitter 的配置段是 **`settings.ingestion`**、选型键是 **`cfg.splitter`** | 六个组件里唯一「配置段名 ≠ 组件名」（没有单独的 `splitter:` 段） |
 | 2027-01-01 | 代码块保护用**占位符先藏后放**，并接受「含代码块的 chunk 超 chunk_size」 | `@langchain/textsplitters` JS 版 markdown 分隔符**不含 `"\n# "`** 且**无围栏意识**（实测）；补 `'\n# '` + 占位符，代价写成契约第 3 条的显式例外并有测试钉住 |
 | 2027-01-01 | **第三方库行为：先看安装版本的源码 + 最小实验，再采信文档/AI 结论** | 同一库 Python 与 JS 实现不同（Python 分隔符可是正则；JS 会转义成字面量） |
+| 2027-01-01 | 凭据与模板分离：`config/settings.yaml`（**模板**，入库）+ `config/settings.local.yaml`（**本地覆盖**，gitignore）；`loadSettings()` 深合并后统一 zod 校验（`{ withLocal: false }` 可关） | 真实 api_key 不该进版本库；且模板一改，「读真实配置」的测试会连带变红（踩过 3 处：config-loading / llm-factory / embedding-factory / splitter-factory）——这类测试只能断言「按配置值路由/透传」，不能断言具体取值 |
+| 2027-01-01 | 需要网络的测试一律**门控**：`describe.skipIf(!process.env.RUN_MODEL_TESTS)`（cross-encoder 真模型）/ `RUN_LLM_TESTS`（真 LLM rerank） | 默认 `pnpm test` 必须秒过、不联网、不花钱；真机验证单独跑 |
+| 2027-01-01 | cross-encoder 默认 `dtype: 'q8'`（~23MB）+ 支持 `endpoint`（镜像）/ `localModelPath`（离线）；`HF_ENDPOINT` 也认 | 库默认 fp32 是 ~90MB；且 transformers.js 的 `env.remoteHost` **不读任何环境变量**，镜像必须显式设。本机已把权重放 `data/models/Xenova/ms-marco-MiniLM-L-6-v2/`（`data/` 忽略，不入库） |
 
 ## 7. 环境注意
 

@@ -8,11 +8,16 @@
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { loadSettings, SettingsError } from '@/core/settings';
+import {
+  loadSettings,
+  localSettingsPath,
+  mergeConfig,
+  SettingsError,
+} from '@/core/settings';
 
 const VALID_CONFIG = resolve(process.cwd(), 'config/settings.yaml');
 
@@ -23,6 +28,13 @@ function writeTempConfig(yamlContent: string): string {
   tempDirs.push(dir);
   const file = join(dir, 'settings.yaml');
   writeFileSync(file, yamlContent, 'utf8');
+  return file;
+}
+
+/** 同上，但顺手在同目录写一个 settings.local.yaml（模拟「模板 + 本地凭据」） */
+function writeTempConfigWithLocal(baseYaml: string, localYaml: string): string {
+  const file = writeTempConfig(baseYaml);
+  writeFileSync(join(dirname(file), 'settings.local.yaml'), localYaml, 'utf8');
   return file;
 }
 
@@ -120,5 +132,69 @@ vector_store:
   it('YAML 语法错误 → SettingsError', () => {
     const file = writeTempConfig('llm: [unclosed\n');
     expect(() => loadSettings(file)).toThrowError(SettingsError);
+  });
+});
+
+describe('A3 · 模板 + 本地覆盖（凭据不入库）', () => {
+  it('localSettingsPath：settings.yaml → settings.local.yaml', () => {
+    expect(localSettingsPath('/repo/config/settings.yaml')).toBe('/repo/config/settings.local.yaml');
+    expect(localSettingsPath('settings.yml')).toBe('settings.local.yaml');
+    expect(localSettingsPath('noext')).toBe('noext.local.yaml');
+  });
+
+  it('mergeConfig：对象深合并，数组 / 标量 / null 整体替换', () => {
+    expect(
+      mergeConfig(
+        { llm: { provider: 'openai', temperature: 0 }, retrieval: { rrf_k: 60 } },
+        { llm: { provider: 'deepseek' } },
+      ),
+    ).toEqual({ llm: { provider: 'deepseek', temperature: 0 }, retrieval: { rrf_k: 60 } });
+
+    // 数组不合并：想删掉某项要能删掉
+    expect(
+      mergeConfig({ evaluation: { metrics: ['hit_rate', 'mrr'] } }, { evaluation: { metrics: ['mrr'] } }),
+    ).toEqual({ evaluation: { metrics: ['mrr'] } });
+
+    expect(mergeConfig({ a: { b: 1 } }, { a: null })).toEqual({ a: null });
+  });
+
+  it('没有 local 文件时行为不变（只读 base）', () => {
+    const settings = loadSettings(writeTempConfig(MINIMAL_CONFIG));
+
+    expect(settings.llm.provider).toBe('openai');
+  });
+
+  it('local 覆盖 llm 凭据，其余字段继承 base（含默认值）', () => {
+    const file = writeTempConfigWithLocal(
+      MINIMAL_CONFIG,
+      'llm:\n  provider: deepseek\n  api_key: secret-key\n',
+    );
+
+    const settings = loadSettings(file);
+
+    expect(settings.llm.provider).toBe('deepseek');
+    expect(settings.llm.api_key).toBe('secret-key');
+    expect(settings.llm.model).toBe('gpt-4o'); // 继承 base
+    expect(settings.vector_store.backend).toBe('lancedb'); // 继承 base
+    expect(settings.retrieval.rrf_k).toBe(60); // 默认值仍在
+  });
+
+  it('local 写错字段 → 合并后仍 fail-fast，错误含字段路径', () => {
+    const file = writeTempConfigWithLocal(MINIMAL_CONFIG, 'llm:\n  provider: openai-typo\n');
+
+    expect(() => loadSettings(file)).toThrowError(SettingsError);
+    expect(() => loadSettings(file)).toThrowError(/llm\.provider/);
+  });
+
+  it('withLocal: false 时忽略 local 文件', () => {
+    const file = writeTempConfigWithLocal(MINIMAL_CONFIG, 'llm:\n  provider: deepseek\n');
+
+    expect(loadSettings(file, { withLocal: false }).llm.provider).toBe('openai');
+  });
+
+  it('仓库里的 config/settings.yaml 是模板：api_key 保持占位值', () => {
+    const settings = loadSettings(VALID_CONFIG, { withLocal: false });
+
+    expect(settings.llm.api_key).toBe('YOUR_API_KEY_HERE');
   });
 });
