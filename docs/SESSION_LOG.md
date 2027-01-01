@@ -295,8 +295,8 @@
 | `c508dc1` | 切片 1：**D1 QueryProcessor**（分词复用 `core/tokenizer`、去重保序、filters 规范化 + 数组单独挡） |
 | `04251e7` | 切片 2：`settings.retrieval.k1/b`（1.2 / 0.75）+ 模板 |
 | `77e1882` | 切片 3：pipeline **给 chunk metadata 盖 `collection`**（D5 按集合过滤的前提）+ 真实语料 `--force` 重 ingest |
-| `课 4 切片 4` | 切片 4：`RetrievalResult`（zod）+ **D2 DenseRetriever** |
-| `课 4 切片 5` | 切片 5：**D3** `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ `SparseRetriever`（`getByIds` 补正文） |
+| `e9590bd` | 切片 4：`RetrievalResult`（zod）+ **D2 DenseRetriever** |
+| `a2621d9` | 切片 5：**D3** `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ `SparseRetriever`（`getByIds` 补正文） |
 | `1ccb13e` | 切片 6：**D4** `fusion.ts` RRF（只看排名 / k 可配 / 同分按 chunk_id） |
 | `f39152c` | 切片 7：**D5** `hybrid_search.ts`（`Promise.allSettled` 单路降级 + metadata 后置过滤） |
 | `5cfde30` | 切片 8：**D6** `CoreReranker`（top_k 截断 + 失败/超时回退 fusion 并标记 fallback） |
