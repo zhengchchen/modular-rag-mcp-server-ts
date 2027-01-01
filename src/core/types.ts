@@ -149,7 +149,30 @@ export const ChunkRecordSchema = z.object({
 export type ChunkRecord = z.infer<typeof ChunkRecordSchema>;
 
 // ---------------------------------------------------------------------------
-// 4. 校验入口（loader / chunker 产出后过一遍，别让错形状流到下游）
+// 4. RetrievalResult（课 4 D2：检索链路的**统一输出形状**）
+//
+// 为什么四条路（dense / sparse / fusion / rerank）必须共用一个形状：
+//  上层（MCP 工具、CLI、评估）只想问「给我 top-k」，不该关心命中是向量库给的
+//  还是倒排表给的。字段名沿用 spec D2 的四个：chunk_id / score / text / metadata。
+// 为什么 metadata 是 `record(string, unknown)` 而不是扁平的标量：
+//  vector store 那份已经**压平**了（C12：非标量变 `{key}_json`），但 D3 sparse 从
+//  向量库 `getByIds` 拿回来的也是压平版 —— 所以这里统一收「原样带出」，不在这里还原。
+// ---------------------------------------------------------------------------
+
+export const RetrievalResultSchema = z.object({
+  /** 命中的 chunk id（与向量库 / BM25 索引里的 id 一致，可用于反查原文） */
+  chunk_id: z.string().min(1),
+  /** 分数：各路自己的量纲（dense 是 cosine 相似度，sparse 是 BM25，fusion 是 RRF） */
+  score: z.number(),
+  /** chunk 正文（含 `[IMAGE: id]` 占位符与图片描述）—— 检索命中就是把它还给用户 */
+  text: z.string(),
+  /** 附加信息（source_path / title / collection / tags_json ...） */
+  metadata: z.record(z.string(), z.unknown()),
+});
+export type RetrievalResult = z.infer<typeof RetrievalResultSchema>;
+
+// ---------------------------------------------------------------------------
+// 5. 校验入口（loader / chunker 产出后过一遍，别让错形状流到下游）
 // ---------------------------------------------------------------------------
 
 export function parseDocument(raw: unknown): Document {
@@ -162,4 +185,9 @@ export function parseChunk(raw: unknown): Chunk {
 
 export function parseChunkRecord(raw: unknown): ChunkRecord {
   return ChunkRecordSchema.parse(raw);
+}
+
+/** 检索结果校验入口（D2 起每个检索器产出前过一遍） */
+export function parseRetrievalResult(raw: unknown): RetrievalResult {
+  return RetrievalResultSchema.parse(raw);
 }
