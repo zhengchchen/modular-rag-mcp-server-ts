@@ -1,0 +1,42 @@
+{
+  "typical_noise_scenario": {
+    "description": "综合噪声：页眉 + 连续空行 + 页脚。注意页眉「RAG 技术白皮书 | 内部资料」单块看不出来是页眉（形状合法），只能靠跨块重复统计判定 —— 所以单块用例里它会被保留，跨块用例见 chunk-refiner.test.ts",
+    "text": "RAG 技术白皮书 | 内部资料\n\n\n\n向量检索的核心是把文本编码成向量，再用相似度找最近邻。\n\n\n\n第 3 页 / 共 10 页",
+    "expected": "RAG 技术白皮书 | 内部资料\n\n向量检索的核心是把文本编码成向量，再用相似度找最近邻。"
+  },
+  "ocr_errors": {
+    "description": "OCR 错字：规则版不做纠错（改了就是编造），只保证不破坏原文；纠错是 LLM 的活",
+    "text": "机器学习（Machine Leaming）是人工智能的一个分支。\n\n具中，监督学习需要标注数据，无监督学习不需要。",
+    "expected": "机器学习（Machine Leaming）是人工智能的一个分支。\n\n具中，监督学习需要标注数据，无监督学习不需要。"
+  },
+  "page_header_footer": {
+    "description": "页眉页脚与分隔线的四种典型写法",
+    "text": "第 12 页\n\n某个系统的架构说明：数据从采集层进入，经清洗后写入存储。\n\n- 12 -\n\nPage 13 of 30\n\n---\n\n结论：分层是为了让每层可替换。",
+    "expected": "某个系统的架构说明：数据从采集层进入，经清洗后写入存储。\n\n结论：分层是为了让每层可替换。"
+  },
+  "excessive_whitespace": {
+    "description": "多余空白：行尾空格 / Tab、连续空行、行内多个空格",
+    "text": "第一句话。   \n\n\n\n第二句话，这里有    多个空格和\t\t制表符。\t\t\n\n\n\n\n第三句话。  ",
+    "expected": "第一句话。\n\n第二句话，这里有 多个空格和 制表符。\n\n第三句话。"
+  },
+  "format_markers": {
+    "description": "HTML 注释 / 残留标签 / HTML 实体 / 零宽字符与 BOM",
+    "text": "<!-- 编辑器留下的注释，不该出现在检索结果里 -->\n\n真正的正文在这里。\n\n<div class=\"note\">\n提示：&nbsp;标签会被剥掉。<br>但文字要留下。\n</div>\n\n\u200b零宽字符与\ufeffBOM 都要清掉。",
+    "expected": "真正的正文在这里。\n\n提示： 标签会被剥掉。\n但文字要留下。\n\n零宽字符与BOM 都要清掉。"
+  },
+  "clean_text": {
+    "description": "干净 Markdown：规则版必须一个字都不动（验证不过度清理）",
+    "text": "## 安装步骤\n\n1. 安装依赖：`pnpm install`\n2. 运行测试：`pnpm test`\n\n> 注意：Node 版本要求 24。",
+    "expected": "## 安装步骤\n\n1. 安装依赖：`pnpm install`\n2. 运行测试：`pnpm test`\n\n> 注意：Node 版本要求 24。"
+  },
+  "code_blocks": {
+    "description": "代码块：内部的空行与行尾空格必须原样保留（围栏先藏后放）",
+    "text": "下面这段代码里的空行与缩进必须原样保留：\n\n```ts\nfunction add(a: number, b: number) {\n\n\n  return a + b;   \n}\n```\n\n结束。",
+    "expected": "下面这段代码里的空行与缩进必须原样保留：\n\n```ts\nfunction add(a: number, b: number) {\n\n\n  return a + b;   \n}\n```\n\n结束。"
+  },
+  "mixed_noise": {
+    "description": "真实混合场景：注释 + 页码 + 标题 + 列表 + 分隔线 + 多余空行",
+    "text": "<!-- page 7 -->\n\n第 7 页\n\n## 检索流程\n\n\n\n1. 编码：把 chunk 变成向量；   \n2. 检索：算相似度，取 top_k；\n\n\n\n---\n\nPage 7 of 12\n\n> 结论：先规则去噪，再让 LLM 加工。",
+    "expected": "## 检索流程\n\n1. 编码：把 chunk 变成向量；\n2. 检索：算相似度，取 top_k；\n\n> 结论：先规则去噪，再让 LLM 加工。"
+  }
+}

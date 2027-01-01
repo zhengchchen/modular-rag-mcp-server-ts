@@ -14,6 +14,7 @@
 import { z } from 'zod';
 
 import { LibsError } from '@/libs/errors';
+import { extractJsonBody, preview } from '@/libs/json_output';
 import type { BaseLLM, ChatMessage } from '@/libs/llm/base_llm';
 import {
   BaseReranker,
@@ -111,21 +112,6 @@ export function buildUserPrompt(
   return `问题：${query}\n\n候选片段（共 ${head.length} 个）：\n\n${blocks.join('\n\n')}`;
 }
 
-/** 从 LLM 回答里抠出 JSON 主体：剥 markdown 围栏，再取第一个 `{`/`[` 到最后一个 `}`/`]` */
-export function extractJsonBody(content: string): string {
-  const trimmed = content.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed);
-  const body = (fenced?.[1] ?? trimmed).trim();
-
-  const starts = [body.indexOf('{'), body.indexOf('[')].filter((index) => index !== -1);
-  if (starts.length === 0) {
-    return body;
-  }
-  const start = Math.min(...starts);
-  const end = Math.max(body.lastIndexOf('}'), body.lastIndexOf(']'));
-  return end > start ? body.slice(start, end + 1) : body;
-}
-
 /** 解析并 zod 校验；形状不对 / 不是 JSON 一律抛 LibsError（带原始回答片段） */
 export function parseRanking(content: string): Array<{ id: string; score: number }> {
   let raw: unknown;
@@ -162,7 +148,5 @@ export function toScoreMap(
   return scores;
 }
 
-function preview(content: string): string {
-  const oneLine = content.replace(/\s+/g, ' ').trim();
-  return oneLine.length > 200 ? `${oneLine.slice(0, 200)}…` : oneLine;
-}
+// 兼容旧的导入路径：`extractJsonBody` 已搬到 `@/libs/json_output`（MetadataEnricher 也用）
+export { extractJsonBody } from '@/libs/json_output';

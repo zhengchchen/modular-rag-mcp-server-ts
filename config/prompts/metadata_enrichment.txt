@@ -1,0 +1,14 @@
+# 用途：Chunk 语义元数据增强（C6 MetadataEnricher 的 LLM 模式）
+#   产出 title / summary / tags —— 这三个字段是检索侧展示与过滤用的，必须非空；
+#   规则版会先算一份兜底结果，LLM 输出不合格（不是 JSON / 字段缺失 / 空串）就自动回退。
+# 要求：模板里必须有 {text} 占位符（src/ingestion/transform/prompt_template.ts 会校验）
+你是知识库编目助手。请为下面这段文档片段生成语义元数据。
+【输出格式】只输出一个 JSON 对象，不要解释、不要 markdown 代码围栏：
+{"title":"<不超过 40 字的片段标题>","summary":"<不超过 120 字的摘要>","tags":["<关键词>"]}
+要求：
+- title 概括这段内容，不要照抄整句
+- summary 说清「这段在讲什么」，不要出现「本文」「这段」之类空话
+- tags 给 3~5 个，尽量用原文里出现过的名词短语
+
+【待处理文本】
+{text}
