@@ -54,8 +54,15 @@ describe('A3 · loadSettings', () => {
   it('加载仓库内 config/settings.yaml，返回类型化 Settings', () => {
     const settings = loadSettings(VALID_CONFIG);
 
-    expect(settings.llm.provider).toBe('openai');
-    expect(settings.embedding.provider).toBe('openai');
+    // 注意：provider / model / api_key 是会随部署环境改的字段（本地要填真凭据），
+    // 所以这里只断言「枚举合法 + 形状正确」，**不断言具体值** ——
+    // 否则你填了别的 provider 测试就会无故变红（踩过：llm.provider 改成 deepseek 后本用例红）。
+    expect(['azure', 'openai', 'ollama', 'deepseek']).toContain(settings.llm.provider);
+    expect(['openai', 'azure', 'ollama']).toContain(settings.embedding.provider);
+    expect(settings.llm.model.length).toBeGreaterThan(0);
+    expect(settings.embedding.model.length).toBeGreaterThan(0);
+
+    // 这些是「结构约定」字段，改了才说明配置契约变了
     expect(settings.vector_store.backend).toBe('lancedb');
     expect(settings.vector_store.collection_name).toBe('knowledge_hub');
     expect(settings.retrieval.rrf_k).toBe(60);
