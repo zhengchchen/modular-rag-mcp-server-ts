@@ -111,6 +111,9 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | C14 **v1 不做孤儿清理**（文档变了会留旧 chunk id）；钩子（`removeByChunkIds`/`deleteByDocHash`）已备好，等课 4 有「按 metadata 查」的接口再决定 | 清理需要「按 source_path 反查旧 chunk_id」，而 `BaseVectorStore` 目前只有按 id 查；宁可不删，不能瞎删 |
 | 2027-01-01 | C15 CLI 逻辑全在 `runIngestCli(argv, deps)`（返回退出码、不调 `process.exit`），底部才判断「是不是被直接执行」 | e2e 要能注入 Fake embedding / 内存向量库（不联网不花钱），同时命令行真跑不受影响 |
 | 2027-01-01 | C15 退出码有语义：`0` 全成功 / `1` 有文件失败（continue 其余）/ `2` 参数或配置错；目录展开**过滤**未知扩展名，显式传的文件**不过滤** | 批量摄取坏一个不能全崩；目录里的 `.DS_Store` 不该刷一屏报错，但用户点名的文件要给出「已支持列表」的明确错误 |
+| 2027-01-01 | **DeepSeek 也能当 vision 后端**：`vision.provider: openai` + `base_url: https://api.deepseek.com` + `model: deepseek-flash`（官方能力表里只有 flash 有 Vision，`deepseek-v4-pro` 不支持） | 官方是 OpenAI 兼容格式（`content` parts + `image_url` data URI），与 `libs/vision/openai_vision_llm.ts` 零改码兼容；省一把新 key |
+| 2027-01-01 | `vision.max_tokens` 用 DeepSeek 时**必须明显大于 512**（实测 2048 够）：默认思考模式会吃光输出预算 → `content` 空串 | 实测同一张图：512 打满 `completionTokens=512`、content 仅 85 字（有时直接空）；2048 → 680 tokens、149 字完整。空内容会被 C7 记成「Vision LLM 返回空内容」+ `has_unprocessed_images`（降级正确，不崩） |
+| 2027-01-01 | 门控测试里的图片夹具**必须能被服务端严格解码**：`tests/integration/vision-model.test.ts` 的 1×1 PNG 原串 IDAT 校验和错 → 被 DeepSeek 400 拒；已换成按规范现算的合法 PNG | 门控测试默认不跑，坏夹具能躺很久；`zlib.decompress` 报 `incorrect data check` 是这次的判据 |
 
 ## 7. 环境注意
 

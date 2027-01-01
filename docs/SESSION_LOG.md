@@ -245,3 +245,42 @@
 
 - **课 4 · 检索链路（spec D1~D10）**：`QueryProcessor`（关键词 + filters）→ `DenseRetriever`（`VectorStore.query` + `embedding`）→ `SparseRetriever`（读 `{bm25_dir}/{collection}.json` 打分，`getByIds` 补 text/metadata）→ `RRFRanker` 融合 → `HybridSearch`（任一路失败降级）→ `CoreReranker`（fallback + trace，D6）。
 - 课前要确认的一件事：**BM25 打分用哪个 IDF**（spec 原式会为负 → 排序可能反常），以及打分公式里的 `k1` / `b` 取值（spec §3.x 有写）。
+
+## 2027-01-01 · 会话 6：课 3 管线**真实链路**验证（不走 Fake / 不 skip）—— 通过 ✅
+
+> 目的：确认课 3 的摄取管线能**用真实凭据、真实语料、真实后端**跑通（而不是靠 `tests/e2e/data-ingestion.test.ts` 里注入的 FakeEmbedding + InMemoryVectorStore）。
+> 语料：`data/corpus/`（一个 Cursor 会话 `.md`、一个 `audit.txt`、一个 9 页带图 PDF，每页 1 张 1000×750~1498 的 PNG）。集合 `corpus`。
+
+### A 档（只 embedding：`use_llm=false` + `image_captioning=false`）
+
+| 文件 | chunk | vector | bm25 term | image | 耗时 |
+|---|---|---|---|---|---|
+| PDF（9 页 / 9 图） | 2 | 2 | 252 | 9 | 1782ms |
+| md | 3 | 3 | 448 | 0 | 154ms |
+| audit.txt | 1 | 1 | 467 | 0 | 177ms |
+
+- 产物核对：LanceDB 表 `knowledge_hub` **6 行、维度 1024**（`BAAI/bge-m3`）；metadata 已扁平化（`images_json`/`tags_json`）；**`has_unprocessed_images=true`**（图片描述关着的降级标记）；`data/db/bm25/corpus.json` 467 terms（`{idf,df,postings:[{chunk_id,tf,doc_length}]}`）；`ingestion_history` 3 行 success；`image_index` 9 行；`data/images/corpus/*.png` 9 张。
+- **幂等**：原样再跑 → 3 个 `skipped`（4ms/0ms/0ms），`vector_count=0`，`chunk_count` 读历史（2/3/1）→ **embedding 一次都没再调**。
+
+### B/C 档（`use_llm=true` ×2 + `image_captioning.enabled=true`，Vision 用 DeepSeek）
+
+- **凭据**：`vision.provider: openai` + `base_url: https://api.deepseek.com` + `model: deepseek-flash`（官方能力表：Vision 只有 flash 支持）；`embedding` 走硅基流动 `BAAI/bge-m3`。**零改码**（`libs/vision/openai_vision_llm.ts` 发的正是 `content` parts + `image_url` data URI）。
+- **实测耗时**（`tsx` 诊断脚本逐调用打点）：`llm.chat` 1.2–16.2s（thinking 模式抖动大）、`vision.caption` 2.7–5.4s/张；PDF 单个文件全链路 **70.6s**（重新 force 后 80.8s）。
+- **产物**：6 行向量；md/audit 的 chunk `refined_by=llm enriched_by=llm`，title/summary/tags 都是中文 LLM 产物；PDF 两个 chunk **描述数 6 / 4**（image 5 跨块），**caption 已缝合进 `text`**（`textLen` 987→2298、791→1735），`image_caption_errors` 为空，`bm25_term_count` 528 → **787**（描述文本也进了倒排索引）。
+
+### 这次抓到的 2 个真问题
+
+1. **`vision.max_tokens: 512` + DeepSeek 默认 thinking → `content` 空串**：首轮 9 张图里 8 张被 C7 记为「Vision LLM 返回空内容」（`has_unprocessed_images=true`，管道没崩 = 降级正确）。A/B 实测同一张图：512 时 `completionTokens` 打满 512、content 仅 85 字；2048 时 `completionTokens=680`、content 149 字完整 → 本地配置改 `max_tokens: 2048` 后重跑，9 张全部成功。**备注**：若嫌慢/贵，可给 vision 请求传 `thinking: {type:'disabled'}`，但那要改 `OpenAIVisionLLM`（需契约 + 测试），留作可选优化。
+2. **门控测试夹具是坏的 PNG**：`tests/integration/vision-model.test.ts` 的 `TINY_PNG_BASE64` 的 IDAT 块 **Adler-32 校验和对不上**（`zlib.decompress` 报 `incorrect data check`，逐块 CRC 校验也失败）→ DeepSeek 返回 `400 You have uploaded an invalid image...`。已替换为按 PNG 规范现算的 1×1 PNG，`RUN_VISION_TESTS=1 pnpm exec vitest run tests/integration/vision-model.test.ts` **1 passed（1.64s）**。教训：默认 skip 的夹具没人跑，坏了能躺很久。
+
+### 状态
+
+- `pnpm test` 仍 **45 passed / 4 skipped（49 files）、601 passed / 4 skipped（605 tests）**；`git status` 只有 `tests/integration/vision-model.test.ts` 一处改动。
+- 真实语料与产物都在 `data/`（已 gitignore）：`data/db/{lancedb,bm25,*.db}`、`data/images/corpus/`。**课 4 可以直接拿 `corpus` 集合做检索验证**。
+- `config/settings.local.yaml` 里现在开着 `use_llm` / `image_captioning`（要回到「便宜模式」把那段 `ingestion:` 整段删掉即可；模板 `config/settings.yaml` 未改）。
+
+### 下一步
+
+- 课 4 · 检索链路（D1~D10），并顺手定下 BM25 打分的 IDF 取舍（原式会为负）与 `k1`/`b` 默认值。
+- 可选：给 `OpenAIVisionLLM` 加「非思考模式」开关（提速度/省钱）；把本次真机流程做成门控 e2e（`RUN_INGEST_TESTS=1`）。
+
