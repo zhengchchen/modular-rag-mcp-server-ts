@@ -23,9 +23,9 @@
 
 | 项 | 值 |
 |---|---|
-| 最近提交 | `git log --oneline -1`（课 3 摘要见 `docs/SESSION_LOG.md` 最后 1 条） |
-| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** → **课 4 ✅（检索链路 D1~D7：QueryProcessor / `RetrievalResult` + DenseRetriever / `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ SparseRetriever / `fusion`（RRF） / `hybrid_search`（并行 + 单路降级 + metadata 后置过滤）/ `CoreReranker`（fallback）/ `createQueryEngine` + `pnpm query` CLI）** |
-| 下一课 | 课 5 · **MCP 工具收口**（spec 阶段 E 的欠账：E3 `query_knowledge_hub` 占位 → 真链路（`createQueryEngine` + ResponseBuilder + CitationGenerator）、E4 `list_collections`、E5 `get_document_summary`，E6 多模态选做）。可观测性 Trace 顺延为课 6 |
+| 最近提交 | `git log --oneline -1`（课 5 收口摘要见 `docs/SESSION_LOG.md` → 会话 9） |
+| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** → **课 4 ✅（检索链路 D1~D7：QueryProcessor / `RetrievalResult` + DenseRetriever / `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ SparseRetriever / `fusion`（RRF） / `hybrid_search`（并行 + 单路降级 + metadata 后置过滤）/ `CoreReranker`（fallback）/ `createQueryEngine` + `pnpm query` CLI）** → **课 5 ✅（MCP 工具收口 E3~E5：`query_knowledge_hub` 真链路 = `createQueryEngine` + `ResponseBuilder` + `CitationGenerator` / `list_collections`（sqlite 历史聚合）/ `get_document_summary`（`doc_id` → 历史 → BM25 chunk 名册 → chunk metadata），E6 多模态**明确不做**；真机/真库 e2e 全部门控）** |
+| 下一课 | 课 6 · **可观测性 Trace**（spec F1~F4：把 `src/core/trace/trace_context.ts` 的最小兼容层升级成 span 树 + 阶段耗时汇总 + 落日志，并让 MCP 响应带 trace id）。之后：课 7 评估（H）→ 课 8 Dashboard（G）→ 课 9 Agent Client |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定
@@ -124,6 +124,17 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | `pnpm query` 退出码 **0 有命中 / 1 检索失败或 0 命中 / 2 参数或配置错**；结果 JSON Lines 走 stdout、诊断走 stderr，`--verbose` 打 `TraceContext` | 与 C15 ingest 同一套语义；「0 命中」给 1 才能被脚本判断（stderr 同时提示先 `pnpm ingest`） |
 | 2027-01-01 | 查询链路装配放 `createQueryEngine(settings, deps)`（与 `createIngestionPipeline` 对称） | 「哪个配置造哪个对象」是领域知识，写在脚本里下一个调用方（MCP 工具 / 课 6 评估）就得抄一遍 |
 | 2027-01-01 | **已知上限（课 4 复盘）**：metadata 过滤只在**融合之后**做 → 过滤选择性很高时（如 `doc_type=pdf` 仅占 1%）会浪费候选、可能不足 `top_k` 甚至 0 命中 | 下推需要改课 2 契约（`VectorQueryOptions` 加 `filter`）+ LanceDB 把 `collection`/`doc_type` 提升为列（**不能**对 `metadata_json` 做子串 LIKE）+ Fake/契约测试同步；`applyMetadataFilters` 永远保留做兜底。已排到**课 5 之后**再动（详见 `docs/lessons/lesson-04.md` 第五节） |
+
+| 2027-01-01 | MCP 工具 = **外壳**：handler 只做「解参数 → 调依赖 → 转响应」，依赖走 `deps` 注入；`settingsPath` 从 `main.ts` → `registerBuiltinTools` 一路透传 | 单测不联网不花钱；服务器与工具必须读同一份配置（e2e 离线配置靠这个生效） |
+| 2027-01-01 | 懒加载统一用 `createLazyProvider`（`src/core/lazy.ts`），**缓存 promise** 而不是缓存结果 | 并发的首个请求共享同一次构建（缓存结果会造两套客户端）；失败也缓存 → 不反复重试慢初始化 |
+| 2027-01-01 | 错误三分档：`-32602` 参数错 / `-32603` 内部失败（消息「…失败：原因」+ `cause`）/ **`isError: true` 表示业务答案**（E5 的 `not_found`） | 把 `not_found` 抛成协议错误会让 Agent 以为服务坏了而重试同一个调用 |
+| 2027-01-01 | 响应两份**同源**（`content` Markdown + `structuredContent`）；citation 编号 = citations 下标；来源 `source_path` → `title` → 「未知来源」三级兜底 | 模型读到 `[3]` 而 citations 只有 2 条这种错位，比少一个字段更难查 |
+| 2027-01-01 | E4 的**集合注册表 = sqlite 摄取历史**（`listCollectionStats`；`document_count` 只数 `success`，`skipped` 也算成功） | 历史表同时有集合名 / 文档数 / 最近时间；扫 `bm25_dir` 只得名字，LanceDB 只有一张表。代价：只删 sqlite 会让集合隐身 |
+| 2027-01-01 | E5 的 `doc_id` = **`sha256(文件)[:16]`**（= chunk id 前缀），用 `substr(file_hash,1,16)` 反查；顺手兼容传 chunk_id（`normalizeDocId`） | C3 契约已经定了；Agent 常把 citations 里的 chunk_id 当文档 id 传 |
+| 2027-01-01 | E5 **没有文档级摘要**：v1 = 首块（`chunk_index` 最小）的 `summary` + 各块 `tags_json` 合并去重（≤10） | C6 的 title/summary 是按 chunk 生成的；不在检索路径上再加一次 LLM 调用 |
+| 2027-01-01 | E5 枚举 chunk 用 `BM25Indexer.listChunkIds`（倒排 postings 当名册），**不给 `BaseVectorStore` 加「列 id」** | 改契约要同步 Fake + 契约测试 + LanceDB 实现；代价：没进 BM25 的 chunk 看不见（那时仍用历史信息返回，标题退回文件名） |
+| 2027-01-01 | 门控测试四档：`RUN_LLM_TESTS` / `RUN_EMBEDDING_TESTS` / `RUN_MCP_QUERY_TESTS`（真机检索）/ `RUN_MCP_CORPUS_TESTS`（真 `data/` 库） | 默认 `pnpm test` 必须秒过、离线、不花钱；真机与真库各自单独跑 |
+| 2027-01-01 | **E6 多模态返回不做**（`[IMAGE: id]` → base64 塞进响应） | 响应会从几 KB 涨到几百 KB，多数 MCP Client 也不渲染；等课 8 Dashboard 真要展示图片时再落地 |
 
 ## 7. 环境注意
 

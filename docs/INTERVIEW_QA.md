@@ -258,4 +258,42 @@
   2. 后端返回**候选集之外的 id** → 当异常并回退（不同源的结果不可信），不猜、不丢、不补；
   3. 空候选 → 一次后端调用都不发（LLM 一分钱都不该花）；`D7` 的 `--no-rerank` 直接跳过精排，摘要里写 `rerank_backend: skipped`。
 
-<!-- 课 5 起，逐节追加 -->
+## 课 5 · MCP 工具收口（E3~E6）
+
+**Q1：MCP 工具的 handler 为什么写成「纯函数 + 可注入 deps」？懒加载为什么缓存 promise 而不是结果？**
+
+- 一句话答案：工具是**外壳**、检索/存储是**依赖**；注入才测得起（单测不联网不花钱），也让「谁读配置」只有一处。
+- 结合代码：`src/mcp_server/tools/query_knowledge_hub.ts`（`QueryEngineLike` 结构化接口 + `createLazyEngineProvider`）、`tools/index.ts` 的 `registerBuiltinTools(handler, { settingsPath })`、`src/main.ts`（配置路径透传）、`src/core/lazy.ts`（`createLazyProvider<T>`）。
+- 懒加载：引擎要连 LanceDB、要造 embedding（可能读 key），**不能**在 `tools/list` 时就干重活；缓存 **promise** → 并发的首个请求共享同一次构建（缓存结果 = 并发时会造两套客户端）；**失败也缓存** → 不会每个请求都重试一次慢初始化。
+- 陷阱：`settingsPath` 必须一路透传，否则「服务器读 local 配置、工具读模板配置」→ e2e 用离线配置就会失效（所以 `main.ts` 把路径交给 `registerBuiltinTools`）。
+
+**Q2：什么时候返回 JSON-RPC error，什么时候返回 `isError`？`not_found` 为什么不抛 -32603？**
+
+- 一句话答案：**协议错误**（-32602 参数错 / -32603 内部失败）表示调用方式或服务出了问题；**`isError: true`** 留在正常结果里表示「工具跑通了，但没有这份数据」。
+- 结合代码：`src/mcp_server/protocol_handler.ts`（`ProtocolError` + `JSON_RPC_ERROR_CODES`）；三个工具各自 catch 异常包成「检索失败：…」/「列举集合失败：…」/「获取文档摘要失败：…」（带 `cause`）；E5 的 `not_found` 走 `{ status: 'not_found', isError: true }`。
+- 为什么不抛：抛成协议错误会让 Agent 以为服务坏了 → 重试同一个调用；`not_found` 是**答案**，模型该换个问法或换工具。
+- 陷阱：`structuredContent` 也要带 `status: 'not_found'`，只靠 `isError` 的话程序读侧就没法判断原因。
+
+**Q3：为什么一次返回「Markdown 正文 + structuredContent」两份？citation 编号怎么保证和正文对得上？**
+
+- 一句话答案：`content` 给模型读（自然语言 + `[1] [2]`），`structuredContent` 给程序读（`answer/citations/query/status`）；两份**同源**（`ResponseBuilder` 一次算出来）。
+- 结合代码：`src/mcp_server/response/citation_generator.ts`（编号 = citations 下标；来源 `source_path` → `title` → 「未知来源」三级兜底）、`response_builder.ts`（片段截断 400 字）；`tests/unit/response-builder.test.ts` 钉死「正文里的 [n] 与 citations 同号」「0 命中时不给假引用」。
+- 追问：`page` 从哪来？chunk metadata（C3/C4 写的）；没有就不填，**不编页码**。
+- 陷阱：citations 里带 `chunk_id`，Agent 会拿它去调 `get_document_summary` → E5 因此兼容 chunk_id。
+
+**Q4：`list_collections` 为什么用摄取历史（sqlite）当「集合注册表」？`document_count` 为什么只数 `success`？**
+
+- 一句话答案：历史表**同时**有集合名、文档数、最近更新时间；扫 `bm25_dir` 只能拿到名字，LanceDB 只有一张表（表名 = `collection_name`，不是集合维度）。
+- 结合代码：`SQLiteIntegrityChecker.listCollectionStats()`（`GROUP BY collection`：`success` 计数 / `chunk_count` 求和 / `MAX(updated_at)`）、`src/mcp_server/tools/list_collections.ts`。
+- 代价（写在文件头）：只删 sqlite 而留索引，集合会「隐身」；真出现再补「扫 `bm25_dir/*.json` 兜底」。
+- 为什么只数 `success`：`failed` 是「试过但失败」，算进去会让人以为集合里真有那篇文档（`skipped` 也算成功）。
+
+**Q5：E5 的 doc_id 怎么定？「文档摘要」为什么是拼出来的？为什么靠 BM25 枚举 chunk？**
+
+- 一句话答案：**doc_id = `sha256(文件)[:16]`**（C3 loader 契约，也正是 chunk id 的前缀），表里存完整 64 位 → `substr(file_hash,1,16)` 反查；摘要没有「文档级」字段（C6 是**按 chunk** 生成的），v1 = 首块 summary + 合并 tags。
+- 结合代码：`src/libs/loader/file_integrity.ts`（`listHistoryByDocId`）、`src/ingestion/storage/bm25_indexer.ts`（`listChunkIds`：倒排 postings 就是 chunk 名册）、`src/mcp_server/tools/get_document_summary.ts`（`normalizeDocId` / `summarizeDocument`）。
+- 为什么用 BM25 而不是给向量库加接口：`BaseVectorStore` 契约只有「按 id 取 / 按向量查」，加「列 id」要同步 Fake + 契约测试 + LanceDB 实现；代价是**没进 BM25 的 chunk 看不见**（那时仍用历史信息返回，标题退回文件名）。
+- 兼容：传 chunk_id 也认（抠 16 位十六进制前缀）——Agent 常把 citations 里的 chunk_id 当文档 id。
+- 陷阱：向量库里的 tags 是 `tags_json` 字符串（C12 压平规则的代价）→ 要 `JSON.parse`，坏 JSON 就当没有 tags（不让整个工具挂）。
+
+<!-- 课 6 起，逐节追加 -->

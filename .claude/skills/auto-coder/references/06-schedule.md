@@ -78,7 +78,14 @@
 
 ---
 
-### 课 5：MCP 工具收口（E3 真链路 + E4 + E5，E6 选做）🔶
+### 课 5：MCP 工具收口（E3 真链路 + E4 + E5，E6 选做）✅
+
+> 完成（2027-01-01）：E3 `query_knowledge_hub` 真链路（`createQueryEngine` + `ResponseBuilder` +
+> `CitationGenerator`，懒加载引擎、`settingsPath` 透传）、E4 `list_collections`（sqlite 历史聚合）、
+> E5 `get_document_summary`（`doc_id` = `sha256(文件)[:16]` → 历史 → BM25 chunk 名册 → chunk metadata，
+> `not_found` 走 `isError`）。**E6 多模态明确不做**（响应膨胀 + 多数 Client 不渲染，等课 8 Dashboard）。
+> 门控：`RUN_MCP_QUERY_TESTS=1`（真机检索，8/8）、`RUN_MCP_CORPUS_TESTS=1`（真 `data/` 库，3/3）。
+> 详见 `docs/lessons/lesson-05.md`。
 
 - **为什么补这一课**：课 1 只打通了协议外壳（`tools/list` / `tools/call` 的形状），三个工具的 handler **全是占位**；课 4 把 `createQueryEngine` 造好之后，「客户端调一次工具拿到真结果」才具备条件。DEV_SPEC 里 E 阶段（E3~E6）之前没有排进任何一课，这里补上。
 - **目标**：把占位换成真实现，让 `pnpm dev` 起起来的 MCP Server 真的能查。

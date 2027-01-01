@@ -364,3 +364,41 @@
 - **课 5 切片 1（E3 真链路）**：`query_knowledge_hub` 占位 → `createQueryEngine` + `ResponseBuilder`（Markdown + `[1] [2]`）+ `CitationGenerator`（`citations[]`）；保持 `tools/list` 的 schema 与 Client 侧契约不变（课 1 已经把返回形状固定好了：`content[0]` Markdown + `structuredContent{answer, citations, query, status}`）。
 - 之后：切片 2 = E4 `list_collections`、切片 3 = E5 `get_document_summary`、切片 4 = 收口（可选 E6 多模态）。
 
+---
+
+## 会话 9 · 课 5 完成（MCP 工具收口 E3~E6）
+
+### 做了什么
+
+| 切片 | 提交 | 内容 |
+|---|---|---|
+| 1 | `188e85b` / `d1493da` | **E3 真链路**：`response/{citation_generator,response_builder}.ts` + `tools/query_knowledge_hub.ts`（懒加载引擎、可注入 Fake、异常→-32603）+ `settingsPath` 从 `main.ts` 透传；e2e 改离线配置，真机用例门控 `RUN_MCP_QUERY_TESTS=1`（8/8 通过） |
+| 2 | `327be97` / `b02044b` / `4f7f5ce` | **E4**：`listCollectionStats()`（按集合聚合）+ `tools/list_collections.ts`；抽出 `src/core/lazy.ts` 的 `createLazyProvider<T>`（E3/E4 共用） |
+| 3 | `e4cbc6f` / `17223d8` | **E5**：`listHistoryByDocId()`（`substr(file_hash,1,16)`）+ `BM25Indexer.listChunkIds()`（倒排当 chunk 名册）+ `tools/get_document_summary.ts`（`normalizeDocId` 兼容 chunk_id、`summarizeDocument` 纯函数、`not_found` 走 `isError`） |
+| 4 | 本会话 | 门控真语料 e2e `tests/e2e/corpus-tools.test.ts`（`RUN_MCP_CORPUS_TESTS=1`，**3/3 通过**）+ `docs/lessons/lesson-05.md` + 课 5 的 5 道面试题 + 文档收口 |
+
+### 本课立住的几个决定（已进 `AGENTS.md` ADR 表）
+
+1. 工具 = **外壳**：依赖注入 + `settingsPath` 透传；懒加载缓存 **promise**（并发共享、失败也缓存）。
+2. **错误三分档**：-32602 参数 / -32603 内部失败（「…失败：原因」+ cause）/ `isError: true` 表示业务答案（E5 的 `not_found`）。
+3. **E4 的集合注册表 = sqlite 摄取历史**（`document_count` 只数 `success`，`skipped` 也算成功）；代价：只删 sqlite 会让集合隐身。
+4. **E5 的 doc_id = `sha256(文件)[:16]`**（C3 契约，也是 chunk id 前缀）；**没有文档级摘要**，v1 = 首块 summary + 合并 tags；枚举 chunk 靠 BM25 postings（不改 `BaseVectorStore` 契约，代价：没进 BM25 的 chunk 看不见）。
+5. **e2e 默认离线**，真机/真库一律门控（`RUN_MCP_QUERY_TESTS` / `RUN_MCP_CORPUS_TESTS`）—— `pnpm test` 秒过、不联网、不花钱。
+
+### E6（多模态返回）决策：**不做**
+
+`[IMAGE: id]` → base64 + MIME 要读 `ImageStorage` 并把图片塞进响应（响应从几 KB 涨到几百 KB，且多数
+MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。已在 `lesson-05.md` 第四节写明。
+
+### 验证
+
+- `pnpm typecheck` → 0 错。
+- `pnpm test`（默认、离线）→ **60 files（55 passed / 5 skipped）/ 752 tests（744 passed / 8 skipped）**，1.45s。
+- `RUN_MCP_CORPUS_TESTS=1 pnpm exec vitest run tests/e2e/corpus-tools.test.ts` → **3/3 passed**（真实 `data/`：集合可见 + 用真实 chunk_id 前缀查回文档 + 不存在的 doc_id 走 `not_found`）。
+- 坑：`loadSettings()` **必传路径**（配置层不猜默认值）→ 门控测试第一次 import 就炸，改成显式 `'config/settings.yaml'`。
+
+### 下一步
+
+- **课 6 · 可观测性 Trace（spec F1~F4）**：把现在的最小兼容层 `src/core/trace/trace_context.ts`（`measure` / `recordStage` / `toDict`）升级成真正的 span 树（父子 span、阶段耗时汇总、`TraceContext` 落日志/落盘），并让 MCP 响应带 trace id。
+- 之后：课 7 评估（H）→ 课 8 Dashboard（G）→ 课 9 Agent Client。
+
