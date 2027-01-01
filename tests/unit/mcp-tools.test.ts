@@ -9,12 +9,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { QueryEngineLike } from '@/core/query_engine/query_engine';
+import { createLazyProvider } from '@/core/lazy';
 import type { RetrievalResult } from '@/core/types';
+import type { CollectionStatsRow } from '@/libs/loader/file_integrity';
 import { JSON_RPC_ERROR_CODES, ProtocolHandler } from '@/mcp_server/protocol_handler';
-import {
-  createLazyEngineProvider,
-  createQueryKnowledgeHubTool,
-} from '@/mcp_server/tools/query_knowledge_hub';
+import { createListCollectionsTool } from '@/mcp_server/tools/list_collections';
+import { createQueryKnowledgeHubTool } from '@/mcp_server/tools/query_knowledge_hub';
 import { registerBuiltinTools } from '@/mcp_server/tools/index';
 
 function createHandler(): ProtocolHandler {
@@ -141,10 +141,10 @@ describe('E3 · query_knowledge_hub（真链路：注入 Fake 查询引擎）', 
   });
 });
 
-describe('E3 · 引擎懒加载（createLazyEngineProvider）', () => {
-  it('多次调用只建一次引擎（settings + LanceDB 连接不该每次重建）', async () => {
+describe('E3 · 懒加载（createLazyProvider）', () => {
+  it('多次调用只建一次（settings + LanceDB/sqlite 连接不该每次重建）', async () => {
     let built = 0;
-    const provider = createLazyEngineProvider(async () => {
+    const provider = createLazyProvider(async () => {
       built += 1;
       return 'engine' as unknown as QueryEngineLike;
     });
@@ -153,14 +153,84 @@ describe('E3 · 引擎懒加载（createLazyEngineProvider）', () => {
     expect(await provider()).toBe('engine');
     expect(built).toBe(1);
   });
+
+  it('并发调用共享同一次构建（缓存的是 promise，不是结果）', async () => {
+    let built = 0;
+    const provider = createLazyProvider(async () => {
+      built += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return 42;
+    });
+
+    const [a, b] = await Promise.all([provider(), provider()]);
+
+    expect([a, b]).toEqual([42, 42]);
+    expect(built).toBe(1);
+  });
 });
 
-describe('E3 · 其余两个工具（课 1 占位实现）', () => {
-  it('list_collections 无参数可调用，返回占位响应', async () => {
+describe('E4 · list_collections（真数据源：摄取历史聚合，可注入）', () => {
+  function tool(rows: readonly CollectionStatsRow[], error?: Error) {
+    return createListCollectionsTool({
+      listStats: async () => {
+        if (error !== undefined) {
+          throw error;
+        }
+        return [...rows];
+      },
+    });
+  }
+
+  it('列出集合名 + 统计：Markdown 与 structuredContent 同源', async () => {
+    const rows: CollectionStatsRow[] = [
+      {
+        collection: 'corpus',
+        document_count: 3,
+        chunk_count: 42,
+        last_updated_at: '2027-01-01T10:00:00.000Z',
+      },
+    ];
+
+    const result = await tool(rows).handler({});
+
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain('corpus');
+    expect(text).toContain('3'); // 文档数
+    expect(text).toContain('42'); // 片段数
+    expect(result.structuredContent?.['collections']).toEqual([
+      {
+        name: 'corpus',
+        document_count: 3,
+        chunk_count: 42,
+        last_ingested_at: '2027-01-01T10:00:00.000Z',
+      },
+    ]);
+    expect(result.isError).toBeUndefined();
+  });
+
+  it('没有任何集合 → 可读提示 + 空数组（不抛错）', async () => {
+    const result = await tool([]).handler({});
+
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain('当前没有任何集合');
+    expect(text).toContain('ingest'); // 下一步建议
+    expect(result.structuredContent?.['collections']).toEqual([]);
+  });
+
+  it('数据源抛错 → -32603「列举集合失败：原因」', async () => {
+    await expect(tool([], new Error('数据库被锁')).handler({})).rejects.toMatchObject({
+      code: JSON_RPC_ERROR_CODES.INTERNAL_ERROR,
+      message: expect.stringContaining('列举集合失败：数据库被锁'),
+    });
+  });
+});
+
+describe('E3 · 其余工具（占位实现）', () => {
+  it('list_collections 无参数可调用（默认数据源在仓库配置下也能返回数组）', async () => {
     const result = await createHandler().callTool('list_collections', {});
 
     expect(result.content[0]).toMatchObject({ type: 'text' });
-    expect(result.structuredContent?.collections).toEqual([]);
+    expect(Array.isArray(result.structuredContent?.['collections'])).toBe(true);
   });
 
   it('get_document_summary 缺 doc_id → -32602；给了 doc_id 返回占位响应', async () => {

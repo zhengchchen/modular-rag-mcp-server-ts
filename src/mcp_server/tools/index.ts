@@ -25,7 +25,9 @@ export function registerBuiltinTools(
   handler.registerTool(
     createQueryKnowledgeHubTool(settingsPath === undefined ? {} : { settingsPath }),
   );
-  handler.registerTool(createListCollectionsTool());
+  handler.registerTool(
+    createListCollectionsTool(settingsPath === undefined ? {} : { settingsPath }),
+  );
   handler.registerTool(createGetDocumentSummaryTool());
   return handler;
 }

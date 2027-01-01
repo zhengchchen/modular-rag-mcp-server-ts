@@ -194,3 +194,56 @@ describe('C2 · 抽象基类的共享实现', () => {
     expect(Object.getOwnPropertyNames(basePrototype)).toContain('computeSha256');
   });
 });
+
+describe('E4 · listCollectionStats（集合聚合，给 list_collections 工具用）', () => {
+  it('按集合聚合：document_count 只数 success、chunk_count 求和、last_updated_at 取最近', async () => {
+    const { dir, checker } = setup();
+    const a = writeSample(dir, 'a.md', 'A');
+    const b = writeSample(dir, 'b.md', 'B');
+    const c = writeSample(dir, 'c.md', 'C');
+    const hashes = await Promise.all([a, b, c].map((p) => checker.computeSha256(p)));
+
+    await checker.markSuccess(hashes[0]!, a, { collection: 'corpus', chunkCount: 3 });
+    await checker.markSuccess(hashes[1]!, b, { collection: 'corpus', chunkCount: 2 });
+    await checker.markFailed(hashes[2]!, 'boom', { collection: 'corpus', filePath: c });
+    await checker.markSuccess(hashes[0]!, a, { collection: 'docs', chunkCount: 1 });
+
+    const stats = await checker.listCollectionStats();
+
+    expect(stats).toEqual([
+      {
+        collection: 'corpus',
+        document_count: 2, // c 是 failed，不算文档
+        chunk_count: 5, // 3 + 2（failed 那条没有 chunk_count）
+        last_updated_at: expect.any(String),
+      },
+      { collection: 'docs', document_count: 1, chunk_count: 1, last_updated_at: expect.any(String) },
+    ]);
+  });
+
+  it('没有任何历史 → 空数组（不是 null / undefined）', async () => {
+    const { checker } = setup();
+
+    expect(await checker.listCollectionStats()).toEqual([]);
+  });
+
+  it('同一 (hash, collection) 先失败后成功 → 只算 1 篇文档（主键覆盖写）', async () => {
+    const { dir, checker } = setup();
+    const path = writeSample(dir, 'a.md', 'A');
+    const hash = await checker.computeSha256(path);
+
+    await checker.markFailed(hash, 'boom', { collection: 'corpus', filePath: path });
+    await checker.markSuccess(hash, path, { collection: 'corpus', chunkCount: 4 });
+
+    const stats = await checker.listCollectionStats();
+
+    expect(stats).toEqual([
+      {
+        collection: 'corpus',
+        document_count: 1,
+        chunk_count: 4,
+        last_updated_at: expect.any(String),
+      },
+    ]);
+  });
+});

@@ -42,6 +42,20 @@ export interface IntegrityCheckerOptions {
   defaultCollection?: string;
 }
 
+/**
+ * 一个集合的聚合统计（`listCollectionStats()` 的行形状；E4 `list_collections` 的数据源）
+ *
+ * 口径：`document_count` **只数 success**（失败的文件不算文档），`chunk_count` 是这些文件的
+ * 片段数之和 —— 「失败过的文件」在列表里看不见，但它仍然可重试。
+ */
+export interface CollectionStatsRow {
+  collection: string;
+  document_count: number;
+  chunk_count: number;
+  /** 最近一次摄取时间（ISO 字符串） */
+  last_updated_at: string;
+}
+
 export interface MarkSuccessOptions {
   collection?: string;
   /** 产出的 chunk 数，排障时能看到「这次到底切出多少」 */
@@ -129,6 +143,16 @@ SELECT file_hash, collection, file_path, status, error_msg, chunk_count, updated
 FROM ingestion_history
 WHERE file_hash = ? AND collection = ?`;
 
+/** 集合聚合：`CASE WHEN` 而不是 `FILTER (WHERE …)` —— 后者要 SQLite ≥ 3.30，写通用点更安全 */
+const COLLECTION_STATS_SQL = `
+SELECT collection,
+       SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS document_count,
+       SUM(CASE WHEN status = 'success' THEN COALESCE(chunk_count, 0) ELSE 0 END) AS chunk_count,
+       MAX(updated_at) AS last_updated_at
+FROM ingestion_history
+GROUP BY collection
+ORDER BY collection`;
+
 /** 默认实现：SQLite（WAL）。表在构造时按需建好 */
 export class SQLiteIntegrityChecker extends FileIntegrityChecker {
   readonly defaultCollection: string;
@@ -190,6 +214,17 @@ export class SQLiteIntegrityChecker extends FileIntegrityChecker {
 
   override close(): void {
     this.db.close();
+  }
+
+  /**
+   * 按集合聚合（E4 `list_collections` 的数据源）。
+   *
+   * 为什么放这里而不是在工具里直接写 SQL：**SQL 只留一处**（表结构、口径、连接都在这个类），
+   * 工具层只负责把行变成 Markdown / structuredContent。将来换成 Redis/PG 实现时，
+   * 调用方（MCP 工具）一行都不用改。
+   */
+  async listCollectionStats(): Promise<CollectionStatsRow[]> {
+    return this.db.prepare(COLLECTION_STATS_SQL).all() as unknown as CollectionStatsRow[];
   }
 
   private upsert(input: {

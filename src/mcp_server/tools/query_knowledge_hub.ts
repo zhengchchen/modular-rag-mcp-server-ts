@@ -19,6 +19,7 @@
 import { z } from 'zod';
 
 import { createQueryEngine, type QueryEngineLike } from '@/core/query_engine/query_engine';
+import { createLazyProvider } from '@/core/lazy';
 import { loadSettings } from '@/core/settings';
 import {
   JSON_RPC_ERROR_CODES,
@@ -53,26 +54,10 @@ export interface QueryKnowledgeHubDeps {
   readonly settingsPath?: string;
 }
 
-/**
- * 懒加载 + 缓存的 provider：**第一次调用才建，之后复用同一个 promise**。
- *
- * 为什么缓存的是 promise 而不是结果：并发两个请求会同时触发构建，缓存 promise 能让它们
- * 共享同一次构建（缓存结果则建两遍）。构建失败也会被缓存 —— 对「配置读不了」这类错误，
- * 反复重试没有意义，报错一次比每次都等几秒好。
- */
-export function createLazyEngineProvider(
-  build: () => QueryEngineLike | Promise<QueryEngineLike>,
-): () => Promise<QueryEngineLike> {
-  let cached: Promise<QueryEngineLike> | undefined;
-  return async () => {
-    cached ??= Promise.resolve().then(build);
-    return await cached;
-  };
-}
-
 /** 默认 provider：读仓库配置 → `createQueryEngine`（配置错误会在首次查询时暴露） */
 function defaultEngineProvider(settingsPath: string): () => Promise<QueryEngineLike> {
-  return createLazyEngineProvider(async () => await createQueryEngine(loadSettings(settingsPath)));
+  // 懒加载 + 缓存（`createLazyProvider` 在 `@/core/lazy`，E3/E4 共用同一份实现）
+  return createLazyProvider(async () => await createQueryEngine(loadSettings(settingsPath)));
 }
 
 export function createQueryKnowledgeHubTool(
