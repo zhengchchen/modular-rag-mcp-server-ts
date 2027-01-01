@@ -153,6 +153,16 @@ FROM ingestion_history
 GROUP BY collection
 ORDER BY collection`;
 
+/**
+ * 按 doc_id 查历史：**doc_id 就是 `sha256(文件)[:16]`**（C3 loader 契约，也是 chunk id 的前缀），
+ * 而表里存的是完整 64 位 hash → 用 `substr` 比前 16 位。
+ */
+const HISTORY_BY_DOC_ID_SQL = `
+SELECT file_hash, collection, file_path, status, error_msg, chunk_count, updated_at
+FROM ingestion_history
+WHERE substr(file_hash, 1, 16) = ?
+ORDER BY updated_at DESC, collection ASC`;
+
 /** 默认实现：SQLite（WAL）。表在构造时按需建好 */
 export class SQLiteIntegrityChecker extends FileIntegrityChecker {
   readonly defaultCollection: string;
@@ -225,6 +235,16 @@ export class SQLiteIntegrityChecker extends FileIntegrityChecker {
    */
   async listCollectionStats(): Promise<CollectionStatsRow[]> {
     return this.db.prepare(COLLECTION_STATS_SQL).all() as unknown as CollectionStatsRow[];
+  }
+
+  /**
+   * 按 doc_id（= `sha256(文件)[:16]`）查该文件的摄取历史，最近的在前面。
+   *
+   * 同一份文件进了多个集合会有多行（幂等键是 `(file_hash, collection)`）——
+   * 所以返回**数组**而不是单行，由调用方决定取哪条（E5 取最近的一条）。
+   */
+  async listHistoryByDocId(docId: string): Promise<IngestionHistoryRecord[]> {
+    return this.db.prepare(HISTORY_BY_DOC_ID_SQL).all(docId) as unknown as IngestionHistoryRecord[];
   }
 
   private upsert(input: {

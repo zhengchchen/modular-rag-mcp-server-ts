@@ -361,3 +361,28 @@ describe('C11 · 加载容错与落盘细节', () => {
     expect(existsSync(join(bm25Dir, 'docs.json'))).toBe(true);
   });
 });
+
+describe('E5 · listChunkIds（枚举集合里的 chunk id —— E5 取文档片段靠它）', () => {
+  it('跨 term 合并去重并排序', async () => {
+    const index = indexer();
+    await index.build('docs', CORPUS);
+
+    expect(await index.listChunkIds('docs')).toEqual(['c1', 'c2', 'c3']);
+  });
+
+  it('增量 upsert 之后新 chunk 也在名单里（覆盖写不产生重复）', async () => {
+    const index = indexer();
+    await index.build('docs', CORPUS);
+    await index.upsert('docs', [sparse('c4', { delta: 1 }, 1)]);
+
+    expect(await index.listChunkIds('docs')).toEqual(['c1', 'c2', 'c3', 'c4']);
+  });
+
+  it('集合还没有索引 → 空数组（不是 null，也不抛错）', async () => {
+    expect(await indexer().listChunkIds('nope')).toEqual([]);
+  });
+
+  it('非法集合名仍然挡（路径穿越防护不能因为新方法绕过）', async () => {
+    await expect(indexer().listChunkIds('../evil')).rejects.toThrow(LibsError);
+  });
+});

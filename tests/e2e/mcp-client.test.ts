@@ -155,6 +155,21 @@ describe('E1 · initialize 握手 + E2 能力协商（SDK Client）', () => {
     expect(result.structuredContent?.collections).toEqual([]);
   });
 
+  it('tools/call get_document_summary 走真数据源（离线空库 → status not_found + isError）', async () => {
+    const result = (await client.callTool({
+      name: 'get_document_summary',
+      arguments: { doc_id: 'ffffffffffffffff' },
+    })) as {
+      content: Array<{ type: string; text?: string }>;
+      structuredContent?: { status?: string };
+      isError?: boolean;
+    };
+
+    expect(result.structuredContent?.status).toBe('not_found');
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('未找到');
+  });
+
   it('参数非法 → JSON-RPC 错误 -32602', async () => {
     await expect(
       client.callTool({ name: 'query_knowledge_hub', arguments: {} }),

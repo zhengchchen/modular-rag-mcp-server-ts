@@ -28,7 +28,9 @@ export function registerBuiltinTools(
   handler.registerTool(
     createListCollectionsTool(settingsPath === undefined ? {} : { settingsPath }),
   );
-  handler.registerTool(createGetDocumentSummaryTool());
+  handler.registerTool(
+    createGetDocumentSummaryTool(settingsPath === undefined ? {} : { settingsPath }),
+  );
   return handler;
 }
 

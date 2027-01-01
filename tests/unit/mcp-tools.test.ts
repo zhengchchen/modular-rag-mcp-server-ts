@@ -14,6 +14,11 @@ import type { RetrievalResult } from '@/core/types';
 import type { CollectionStatsRow } from '@/libs/loader/file_integrity';
 import { JSON_RPC_ERROR_CODES, ProtocolHandler } from '@/mcp_server/protocol_handler';
 import { createListCollectionsTool } from '@/mcp_server/tools/list_collections';
+import {
+  createGetDocumentSummaryTool,
+  type DocumentChunkRow,
+  type DocumentMaterial,
+} from '@/mcp_server/tools/get_document_summary';
 import { createQueryKnowledgeHubTool } from '@/mcp_server/tools/query_knowledge_hub';
 import { registerBuiltinTools } from '@/mcp_server/tools/index';
 
@@ -225,21 +230,112 @@ describe('E4 · list_collections（真数据源：摄取历史聚合，可注入
   });
 });
 
-describe('E3 · 其余工具（占位实现）', () => {
-  it('list_collections 无参数可调用（默认数据源在仓库配置下也能返回数组）', async () => {
-    const result = await createHandler().callTool('list_collections', {});
+describe('E5 · get_document_summary（真数据源：摄取历史 + chunk metadata，可注入）', () => {
+  const DOC_ID = 'a1b2c3d4e5f60708';
 
-    expect(result.content[0]).toMatchObject({ type: 'text' });
-    expect(Array.isArray(result.structuredContent?.['collections'])).toBe(true);
+  const HISTORY = {
+    file_path: 'sample_documents/guide.md',
+    collection: 'corpus',
+    chunk_count: 2,
+    updated_at: '2027-01-01T10:00:00.000Z',
+  };
+
+  /** 注意 metadata 是 C12 **压平后**的形状：`tags`（数组）→ `tags_json`（字符串） */
+  const CHUNKS: DocumentChunkRow[] = [
+    {
+      id: `${DOC_ID}_0001_bbbbbbbb`,
+      metadata: {
+        chunk_index: 1,
+        title: '第二块',
+        summary: '第二块的摘要',
+        tags_json: '["检索","BM25"]',
+      },
+    },
+    {
+      id: `${DOC_ID}_0000_aaaaaaaa`,
+      metadata: {
+        chunk_index: 0,
+        title: '第一块',
+        doc_title: '知识库指南',
+        summary: '第一块的摘要',
+        tags_json: '["检索","RAG"]',
+      },
+    },
+  ];
+
+  function tool(material: DocumentMaterial, error?: Error) {
+    return createGetDocumentSummaryTool({
+      loadDocument: async () => {
+        if (error !== undefined) {
+          throw error;
+        }
+        return material;
+      },
+    });
+  }
+
+  it('有历史 + chunk → title 取首块（doc_title 优先）、summary 取首块、tags 合并去重', async () => {
+    const result = await tool({ history: HISTORY, chunks: CHUNKS }).handler({ doc_id: DOC_ID });
+
+    expect(result.structuredContent).toMatchObject({
+      doc_id: DOC_ID,
+      status: 'ok',
+      title: '知识库指南',
+      summary: '第一块的摘要',
+      tags: ['检索', 'RAG', 'BM25'],
+      source_path: 'sample_documents/guide.md',
+      collection: 'corpus',
+      chunk_count: 2,
+      last_ingested_at: '2027-01-01T10:00:00.000Z',
+    });
+
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain('知识库指南');
+    expect(text).toContain('第一块的摘要');
+    expect(text).toContain('BM25');
+    expect(result.isError).toBeUndefined();
   });
 
-  it('get_document_summary 缺 doc_id → -32602；给了 doc_id 返回占位响应', async () => {
+  it('传 chunk_id 也能查到（归一化出 doc_id 前缀）', async () => {
+    const result = await tool({ history: HISTORY, chunks: CHUNKS }).handler({
+      doc_id: `${DOC_ID}_0001_bbbbbbbb`,
+    });
+
+    expect(result.structuredContent?.doc_id).toBe(DOC_ID);
+    expect(result.structuredContent?.status).toBe('ok');
+  });
+
+  it('查不到（无历史无 chunk）→ status not_found + isError（工具跑通，只是没有这份文档）', async () => {
+    const result = await tool({ chunks: [] }).handler({ doc_id: 'ffffffffffffffff' });
+
+    expect(result.structuredContent).toMatchObject({ status: 'not_found' });
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toContain('未找到');
+  });
+
+  it('只有历史没有 chunk → 仍算找到，标题退回文件名、摘要为空', async () => {
+    const result = await tool({ history: HISTORY, chunks: [] }).handler({ doc_id: DOC_ID });
+
+    expect(result.structuredContent).toMatchObject({
+      status: 'ok',
+      title: 'guide',
+      summary: '',
+      tags: [],
+    });
+  });
+
+  it('数据源抛错 → -32603「获取文档摘要失败：原因」', async () => {
+    await expect(
+      tool({ chunks: [] }, new Error('向量库连不上')).handler({ doc_id: DOC_ID }),
+    ).rejects.toMatchObject({
+      code: JSON_RPC_ERROR_CODES.INTERNAL_ERROR,
+      message: expect.stringContaining('获取文档摘要失败：向量库连不上'),
+    });
+  });
+
+  it('缺 doc_id → -32602（zod 校验）', async () => {
     await expect(createHandler().callTool('get_document_summary', {})).rejects.toMatchObject({
       code: JSON_RPC_ERROR_CODES.INVALID_PARAMS,
     });
-
-    const result = await createHandler().callTool('get_document_summary', { doc_id: 'doc_001' });
-    expect(result.content[0]).toMatchObject({ type: 'text' });
-    expect(result.structuredContent?.doc_id).toBe('doc_001');
   });
 });

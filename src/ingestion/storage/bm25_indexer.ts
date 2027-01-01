@@ -156,6 +156,28 @@ export class BM25Indexer {
     return await this.readIndex(assertCollectionName(collection));
   }
 
+  /**
+   * 枚举集合里所有 chunk id（跨 term 合并去重、字典序）。
+   *
+   * 为什么需要它（E5 `get_document_summary`）：要取「某文档的全部片段」就得先知道它们的 id，
+   * 而 `BaseVectorStore` 契约里只有「按 id 取 / 按向量查」，没有「列 id」。BM25 的 postings
+   * 恰好是现成的 chunk 名册 —— 不改课 2 的契约就能拿到。
+   * 代价写在明处：**没进 BM25 的 chunk 看不见**（正文没有可索引词 → 没有 posting）。
+   */
+  async listChunkIds(collection: string): Promise<string[]> {
+    const index = await this.readIndex(assertCollectionName(collection));
+    if (index === null) {
+      return [];
+    }
+    const ids = new Set<string>();
+    for (const term of Object.values(index.terms)) {
+      for (const posting of term.postings) {
+        ids.add(posting.chunk_id);
+      }
+    }
+    return [...ids].sort();
+  }
+
   // -------------------------------------------------------------------------
 
   private async apply(

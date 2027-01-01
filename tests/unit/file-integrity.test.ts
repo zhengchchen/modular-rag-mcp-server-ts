@@ -247,3 +247,41 @@ describe('E4 · listCollectionStats（集合聚合，给 list_collections 工具
     ]);
   });
 });
+
+describe('E5 · listHistoryByDocId（doc_id = file_hash 前 16 位）', () => {
+  it('按 doc_id 查出该文件的摄取历史（表里存的是完整 64 位 hash）', async () => {
+    const { dir, checker } = setup();
+    const path = writeSample(dir, 'a.md', 'A');
+    const hash = await checker.computeSha256(path);
+    await checker.markSuccess(hash, path, { collection: 'corpus', chunkCount: 2 });
+
+    const rows = await checker.listHistoryByDocId(hash.slice(0, 16));
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      file_hash: hash,
+      collection: 'corpus',
+      file_path: path,
+      status: 'success',
+      chunk_count: 2,
+    });
+  });
+
+  it('同一份文件进了两个集合 → 两行都返回（集合是幂等键的一部分）', async () => {
+    const { dir, checker } = setup();
+    const path = writeSample(dir, 'a.md', 'A');
+    const hash = await checker.computeSha256(path);
+    await checker.markSuccess(hash, path, { collection: 'corpus', chunkCount: 2 });
+    await checker.markSuccess(hash, path, { collection: 'docs', chunkCount: 2 });
+
+    const rows = await checker.listHistoryByDocId(hash.slice(0, 16));
+
+    expect(rows.map((row) => row.collection).sort()).toEqual(['corpus', 'docs']);
+  });
+
+  it('查不到 → 空数组（doc_id 前 16 位不匹配任何文件）', async () => {
+    const { checker } = setup();
+
+    expect(await checker.listHistoryByDocId('ffffffffffffffff')).toEqual([]);
+  });
+});
