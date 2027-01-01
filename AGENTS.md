@@ -97,6 +97,14 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | Evaluator 用**批量签名** `evaluate(cases, options?)`；不支持的 metric 抛 `LibsError`；工厂 `createEvaluators()` 按 `evaluation.backends`（数组）返回数组、全有或全无 | hit_rate/MRR 是集合平均（聚合放 libs）；`faithfulness` 要 LLM-as-judge → 属 ragas/课 6；spec 的单条签名等价于 `evaluate([oneCase])` |
 | 2027-01-01 | 第三方 embedding 走 **`provider: openai` + `base_url`**（如硅基流动 `https://api.siliconflow.cn/v1`，模型 `BAAI/bge-m3`，1024 维）；`RUN_EMBEDDING_TESTS=1` 门控真机测试 | DeepSeek 官方**没有** embeddings 接口；本机没 ollama/docker；`openai_embedding` 的 `baseURL = cfg.base_url ?? 默认`，零改码接入 OpenAI 兼容平台 |
 | 2027-01-01 | embedding 真机测试断言「**几乎同向**（cosine > 0.999）」而不是 `toEqual` | 实测 bge-m3 同文本两次调用元素级抖动 ~3e-4（batch 3→1、服务端浮点顺序）；对检索来说同向就够 |
+| 2027-01-01 | C11 **IDF 照 spec 原式** `ln((N−df+0.5)/(df+0.5))`（`df > N/2` 时为负，小语料几乎全负）+ 测试把确切数值与「负值」都钉住 | spec 是契约；负权重只在打分（课 4 D3）时才会咬人，届时若要恒正可换 Lucene 版 `ln(1+…)`，改的是打分不是索引格式 |
+| 2027-01-01 | C11 索引 = 单文件 `{bm25_dir}/{collection}.json`（人可读可 diff），**tmp + rename 原子写**；`upsert` 先按 `chunk_id` 摘旧 postings 再整体重算 N/df/avgdl/idf | 不维护「增量计数器」：计数一旦漂移是静默错分，重算是 O(postings) 毫秒级；半截 JSON 会让 `load` 直接炸 |
+| 2027-01-01 | **`terms` 的校验不走 `z.record`**，改 `Object.entries` + `Object.fromEntries` 重建 | 实测 zod 4.6.7 的 `z.record` 会把 `__proto__` 键**丢掉**（内部赋值触发原型 setter）；语料里的代码文档真会含这个词 |
+| 2027-01-01 | C12 **幂等主键复用 C4 的 `chunk.id`**（不再 hash `source_path+chunk_index+content_hash[:8]`） | C4 的 id 就是这三样拼的，再 hash 只是换马甲，还让课 4「按 id 反查 chunk」多绕一层 |
+| 2027-01-01 | C12 metadata **压平**：标量同名保留 / 非标量 → `{key}_json` / `undefined` 跳过；**先全部转换再写** | VectorStore 的 metadata 只吃标量（课 2 契约 4）；「半成功」的库最难查 |
+| 2027-01-01 | C13 **只管登记**（字节由 C3 `PdfLoader` 写到 `images_dir/{collection}/…`）；单类 `SQLiteImageStorage`（不造抽象层）；`pathFor` 只给目录约定 | spec 没说要换后端（C2 抽抽象是因为 spec 明说可能换 Redis/PG）；表结构照 spec 原样抄，它是契约不是实现细节 |
+| 2027-01-01 | C11/C12/C13 都提供**孤儿清理钩子**（`removeByChunkIds` / `deleteByDocHash` / store 的 `deleteByIds`），但是否调用留给 C14 决定 | 先把手边的刀磨好，削不削（文档变更后清旧块）属于 pipeline 的策略 |
+| 2027-01-01 | `collection` 名走 `assertCollectionName`（`[A-Za-z0-9][A-Za-z0-9._-]*`，禁 `..`） | 它被拼进文件路径（`bm25/{collection}.json`、`images/{collection}/`），而来源是 CLI/工具参数 → 路径穿越 |
 
 ## 7. 环境注意
 
