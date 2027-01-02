@@ -9,7 +9,7 @@
  *  - 参数错 400、找不到 404、方法不对 405，错误体统一 `{ error: { code, message } }`；
  *  - 静态资源（`web/dist`）走同一台服务器，SPA 未命中的路径回落 index.html。
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { DashboardBackend } from '@/dashboard/server/routes';
 import { createDashboardServer } from '@/dashboard/server/server';
+import { UploadService } from '@/dashboard/services/upload_service';
 
 const servers: Array<() => Promise<void>> = [];
 const dirs: string[] = [];
@@ -95,7 +96,9 @@ interface Harness {
   readonly backend: ReturnType<typeof fakeBackend>;
 }
 
-async function start(options: { staticDir?: string } = {}): Promise<Harness> {
+async function start(
+  options: { staticDir?: string; uploads?: UploadService } = {},
+): Promise<Harness> {
   const backend = fakeBackend();
   const server = createDashboardServer(backend, options);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -334,5 +337,141 @@ describe('课 8 · Dashboard API · 静态资源（生产模式托管 web/dist�
     const response = await fetch(`${h.base}/..%2Fsecret.txt`);
 
     expect(await response.text()).not.toContain('TOP-SECRET');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 课 8 · 切片 10：浏览器上传（原始字节流）
+// ---------------------------------------------------------------------------
+
+describe('课 8 · Dashboard API · 上传（POST /api/uploads）', () => {
+  async function uploadHarness(maxBytes?: number): Promise<{
+    h: Harness;
+    uploadDir: string;
+  }> {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'rag-dashboard-uploads-'));
+    dirs.push(uploadDir);
+    const h = await start({
+      uploads: new UploadService({ dir: uploadDir, ...(maxBytes === undefined ? {} : { maxBytes }) }),
+    });
+    return { h, uploadDir };
+  }
+
+  it('POST 原始字节 → 201 + {path, filename, size, sha256}，文件真的落盘', async () => {
+    const { h, uploadDir } = await uploadHarness();
+
+    const response = await fetch(`${h.base}/api/uploads?filename=report.pdf`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: Buffer.from('%PDF-1.4 hello'),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(body['filename']).toBe('report.pdf');
+    expect(body['size']).toBe(14);
+    expect(String(body['path']).startsWith(uploadDir)).toBe(true);
+    expect(readFileSync(String(body['path']), 'utf8')).toBe('%PDF-1.4 hello');
+  });
+
+  it('文件名也可以走 X-Upload-Filename 头（query 没给时；非 ASCII 名字请走 query 编码）', async () => {
+    const { h } = await uploadHarness();
+
+    const response = await fetch(`${h.base}/api/uploads`, {
+      method: 'POST',
+      headers: { 'x-upload-filename': 'notes.md' },
+      body: Buffer.from('hello'),
+    });
+
+    expect(response.status).toBe(201);
+    expect(((await response.json()) as Record<string, unknown>)['filename']).toBe('notes.md');
+  });
+
+  it('路径穿越的文件名 → 201 但只落在 uploads 目录里（文件名不入路径）', async () => {
+    const { h, uploadDir } = await uploadHarness();
+
+    const response = await fetch(
+      `${h.base}/api/uploads?filename=${encodeURIComponent('../../etc/cron.d/evil.pdf')}`,
+      { method: 'POST', body: Buffer.from('x') },
+    );
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(String(body['path']).startsWith(uploadDir)).toBe(true);
+    expect(readdirSync(uploadDir)).toHaveLength(1);
+  });
+
+  it('没有文件名 → 400（消息里说清怎么给）', async () => {
+    const { h } = await uploadHarness();
+
+    const response = await fetch(`${h.base}/api/uploads`, {
+      method: 'POST',
+      body: Buffer.from('x'),
+    });
+
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).toContain('filename');
+  });
+
+  it('扩展名不在白名单（.exe）→ 400 + 列出已支持类型', async () => {
+    const { h } = await uploadHarness();
+
+    const response = await fetch(`${h.base}/api/uploads?filename=virus.exe`, {
+      method: 'POST',
+      body: Buffer.from('x'),
+    });
+    const text = JSON.stringify(await response.json());
+
+    expect(response.status).toBe(400);
+    expect(text).toContain('.pdf');
+  });
+
+  it('超过大小上限 → 413（不是 500），且目录里不留半截文件', async () => {
+    const { h, uploadDir } = await uploadHarness(8);
+
+    const response = await fetch(`${h.base}/api/uploads?filename=big.pdf`, {
+      method: 'POST',
+      body: Buffer.from('0123456789'),
+    });
+
+    expect(response.status).toBe(413);
+    expect(JSON.stringify(await response.json())).toContain('上限');
+    expect(readdirSync(uploadDir)).toEqual([]);
+  });
+
+  it('服务端没注入 uploads → 500 + uploads_disabled（不是 404，页面能给出可读提示）', async () => {
+    const h = await start();
+
+    const response = await fetch(`${h.base}/api/uploads?filename=a.pdf`, {
+      method: 'POST',
+      body: Buffer.from('x'),
+    });
+
+    expect(response.status).toBe(500);
+    expect((await json(response))['error']).toMatchObject({ code: 'uploads_disabled' });
+  });
+
+  it('上传产出的 path 可直接喂给 POST /api/ingest（同一条链路）', async () => {
+    const { h, uploadDir } = await uploadHarness();
+
+    const uploaded = (await (
+      await fetch(`${h.base}/api/uploads?filename=guide.md`, {
+        method: 'POST',
+        body: Buffer.from('# 标题\n\n正文'),
+      })
+    ).json()) as { path: string };
+
+    const ingest = await fetch(`${h.base}/api/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: uploaded.path, collection: 'docs' }),
+    });
+
+    expect(uploaded.path.startsWith(uploadDir)).toBe(true);
+    expect(ingest.status).toBe(202);
+    expect(h.backend.calls.at(-1)).toEqual({
+      method: 'startIngest',
+      args: [{ path: uploaded.path, collection: 'docs' }],
+    });
   });
 });

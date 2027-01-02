@@ -17,10 +17,20 @@ import { extname, join, normalize } from 'node:path';
 import { z } from 'zod';
 
 import type { ApiErrorBody, DashboardBackend } from '@/dashboard/server/routes';
+import {
+  UploadRejectedError,
+  UploadTooLargeError,
+  type UploadService,
+} from '@/dashboard/services/upload_service';
 
 export interface DashboardServerOptions {
   /** 构建好的前端目录（`web/dist`）；不传 = 只提供 API（开发时用 Vite dev server 代理） */
   readonly staticDir?: string;
+  /**
+   * 浏览器上传的落盘服务（课 8 切片 10）。不传 → `POST /api/uploads` 回 500 `uploads_disabled`
+   * （而不是「路由不存在」，这样页面能给出「服务端没开上传」这种可读提示）。
+   */
+  readonly uploads?: UploadService;
 }
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -116,6 +126,33 @@ export function createDashboardServer(
       },
     },
     { method: 'GET', pattern: /^\/api\/jobs$/, handle: async ({ res }) => sendJson(res, 200, await backend.jobs()) },
+    {
+      method: 'POST',
+      pattern: /^\/api\/uploads$/,
+      handle: async ({ req, url, res }) => {
+        if (options.uploads === undefined) {
+          sendError(res, 500, 'uploads_disabled', '服务端未启用上传（缺少 uploads 配置）');
+          return;
+        }
+        // 文件名走 query 或头（一次只传一个文件 —— 原始字节流上传的代价，见 upload_service 注释）
+        const filename = readOptional(url, 'filename') ?? readHeader(req, 'x-upload-filename');
+        try {
+          sendJson(res, 201, await options.uploads.save(filename, req));
+        } catch (error) {
+          if (error instanceof UploadRejectedError) {
+            sendError(res, 400, 'bad_request', error.message);
+            return;
+          }
+          if (error instanceof UploadTooLargeError) {
+            sendError(res, 413, 'payload_too_large', error.message);
+            // 已经把该说的说完了：把剩余请求体排掉，避免客户端看到 ECONNRESET 而不是 413
+            req.resume();
+            return;
+          }
+          throw error;
+        }
+      },
+    },
     {
       method: 'GET',
       pattern: /^\/api\/jobs\/([^/]+)$/,
@@ -274,6 +311,13 @@ async function readJsonBody<T extends z.ZodType>(
 function readOptional(url: URL, key: string): string | undefined {
   const value = url.searchParams.get(key);
   return value === null || value.trim() === '' ? undefined : value.trim();
+}
+
+/** 从请求头取一个字符串（`X-Upload-Filename` 用；空串同样当没给） */
+function readHeader(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  const first = Array.isArray(value) ? value[0] : value;
+  return first === undefined || first.trim() === '' ? undefined : first.trim();
 }
 
 // ---------------------------------------------------------------------------

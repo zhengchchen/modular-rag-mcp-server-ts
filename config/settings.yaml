@@ -80,3 +80,4 @@ ingestion:
     bm25_dir: ./data/db/bm25
     integrity_db: ./data/db/ingestion_history.db
     image_db: ./data/db/image_index.db
+    uploads_dir: ./data/uploads   # 课 8：Dashboard 浏览器上传的落盘目录（POST /api/uploads）

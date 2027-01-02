@@ -95,3 +95,4 @@ ingestion:
     bm25_dir: ./data/local/bm25
     integrity_db: ./data/local/ingestion_history.db
     image_db: ./data/local/image_index.db
+    uploads_dir: ./data/local/uploads

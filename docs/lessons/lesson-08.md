@@ -102,6 +102,7 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 | `src/dashboard/server/backend.ts` | 生产实现 | `createLocalBackend(settings)`：懒造 sqlite / 图片索引 / BM25 / LanceDB / 管线 |
 | `src/core/evaluation/evaluate_run.ts` | 评估装配（抽出来） | CLI 与 Dashboard **同一函数**；trace 一定落（失败也落） |
 | `scripts/dashboard.ts` | 启动脚本 | `pnpm dashboard [--port] [--host] [--settings] [--no-static]`；退出码 0/1/2 |
+| `src/dashboard/services/upload_service.ts` | **切片 10 上传** | `sanitizeUploadName`（净化+白名单）；`save()` 流式写 `.tmp` + sha256 + 上限，`rename` 成 `{sha12}-{名}` |
 | `web/src/lib/trace.ts` | 前端纯函数 | `waterfallLayout`（用 `started_ms` 让并行两路并排）/ `rankDiff`（名次升降）/ `formatDuration` |
 | `web/src/components/{Waterfall,RankDiffTable,TraceExplorer}.tsx` | 复用组件 | 两个追踪页共用列表+详情骨架 |
 
@@ -133,7 +134,8 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 
 ## 五、实测（2027-01-02）
 
-- `pnpm test`（默认、离线）→ **78 files（72 passed / 6 skipped）/ 969 tests（960 passed / 9 skipped）**，EXIT=0。
+- `pnpm test`（默认、离线）→ **79 files（73 passed / 6 skipped）/ 993 tests（984 passed / 9 skipped）**，EXIT=0
+  （含切片 10 的 16 条 upload 单测 + 8 条 upload HTTP 集成用例）。
 - `pnpm typecheck` → 0 错；`pnpm typecheck:web` → 0 错（Node 侧与浏览器侧两份 tsconfig）。
 - `pnpm web:build` → `web/dist`（`index.html` 0.41 kB / CSS 4.35 kB / JS 1,099.64 kB，gzip 346.62 kB）。
 - 真机烟测（`pnpm dashboard --port 8611 --settings config/settings.ollama.yaml`）：
@@ -147,7 +149,8 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 
 ## 六、已知上限（诚实地写下来）
 
-1. **没有浏览器上传文件**：`POST /api/ingest` 只吃**服务器本地路径**（spec 用的 `st.file_uploader` 需要 multipart）。
+1. ~~**没有浏览器上传文件**~~ → **已在切片 10 补上**（见第九节）：`POST /api/uploads` 收原始字节流，
+   落盘到 `ingestion.paths.uploads_dir`，返回的 `path` 再喂给 `POST /api/ingest`。
 2. **`JobRegistry` 在内存里**：进程重启丢历史；也不跨进程（两个 Dashboard 实例各记各的）。
 3. **评估没有 per-case 进度**：`EvalRunner` 没有逐样本回调 → 进度条只报「开始了 / N 条样本」。
 4. **删除不是事务**：4 个存储逐个删，半途失败要再点一次（页面会把 `errors` 列出来）。
@@ -182,4 +185,92 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 - 课 4 遗留：metadata 过滤下推（`VectorQueryOptions` 加 `filter` + LanceDB 把 `collection/doc_type` 提升为列）；
 - 课 7 遗留：`llm_judge` 的真机验收测试；
 - 课 8 可加练：Dashboard 的图片预览（读 PNG）、前端分包（`manualChunks`）、评估的 per-case 进度。
+
+---
+
+## 九、切片 10（补上限 ①）：浏览器上传 PDF
+
+> 起因：自己把「只吃服务器路径、不做浏览器上传」写进已知上限之后，还是想把它补上 ——
+> 面试官问「那用户怎么把 PDF 传进去？」时，「填服务器路径」不是个好答案。
+
+### 1. 为什么用「原始字节流」，不用 `multipart/form-data`
+
+`<input type="file">` 拿到的是 `File`（一个 `Blob`），而 `fetch(url, { method: 'POST', body: file })`
+**天然就是把文件当 body 发原始字节**。三条对比：
+
+| 方案 | 要什么 | 代价 |
+|---|---|---|
+| `multipart/form-data` | Node **没有**内置解析器 → 自己按 boundary 切 / 引 `busboy` | 多一个依赖或多 100 行解析 |
+| base64 塞 JSON | 零依赖 | 体积 **+33%**，还要把整个文件读成字符串再 `JSON.parse`（内存翻倍） |
+| **原始字节流**（选它） | `fetch(url, { body: file })` + 文件名走 `?filename=` | 一次只能传一个文件（这个场景够用） |
+
+### 2. 契约
+
+```
+POST /api/uploads?filename=report.pdf        （也认 X-Upload-Filename 头；非 ASCII 名字必须走 query 编码）
+body: 文件原始字节（application/octet-stream）
+→ 201 { "path": ".../data/uploads/04350d166dc6-dog.pdf",
+        "filename": "dog.pdf", "size": 5294286, "sha256": "04350d16…" }
+→ 400 文件名缺失 / 扩展名不支持   → 413 超过上限（默认 50MB）
+→ 500 uploads_disabled（服务端没注入 UploadService）
+```
+
+**上传与摄取是两个接口**：上传只负责「落到服务器磁盘并回一个 `path`」，
+摄取仍然走 `POST /api/ingest { path, collection }` —— 复用 F5 进度、幂等跳过、任务轮询。
+页面上合成一个「上传并摄取」按钮，但**契约上分开**（传坏了能单独重试，不用重传 5MB）。
+
+### 3. 安全四条（面试重点）
+
+1. **文件名不入路径**：落盘名 = `{sha256 前 12 位}-{净化后的 basename}`；
+   净化 = 先把 `\` 统一成 `/` 取 `basename`，再只留 `[A-Za-z0-9 中文 _ -]`、空白折叠成 `-`
+   → 「上传到 `../../etc/cron.d/evil`」这条路**在结构上就不存在**（没有目录部分可穿越）。
+   兜底再断言一次 `dirname(finalPath) === dir`。
+2. **扩展名白名单 = loader 能吃的**（`supportedExtensions()` → `.pdf/.md/.markdown/.txt`）：
+   传上来解析不了的文件，等到摄取才炸就太晚了（那时已经花过 embedding 的钱）。
+3. **边读边计数**：超限立刻中断、把 `.tmp` 删掉（不「先落盘再判断」，否则磁盘会被打满）；
+   响应 413 之后 `req.resume()` 把剩余请求体排掉，客户端才不会看到 `ECONNRESET`。
+4. **sha256 前缀 = 内容寻址**：同名同内容重复上传落到同一个 path（幂等）；
+   同内容不同名 → 两个文件（不去重别人的东西）。
+
+### 4. 代码位置
+
+| 文件 | 做了什么 |
+|---|---|
+| `src/dashboard/services/upload_service.ts` | `sanitizeUploadName`（净化 + 白名单）、`UploadService.save`（流式落盘 + sha256 + 上限）、两个错误类型 |
+| `src/dashboard/server/server.ts` | `POST /api/uploads` 路由（400 / 413 / 500 三档映射；`uploads` 从 server options 注入） |
+| `src/core/settings.ts` + `config/settings*.yaml` | 新增 `ingestion.paths.uploads_dir`（**带 default**，老配置照样校验通过） |
+| `scripts/dashboard.ts` | 按配置造 `UploadService` 并注入 server |
+| `web/src/api.ts` / `web/src/types.ts` | `api.uploadFile(file)`：`fetch(url, { body: file })` |
+| `web/src/pages/IngestionManagerPage.tsx` | 「浏览器上传」卡片：选文件 → 上传并摄取（复用同一个 job 进度条） |
+| `tests/unit/upload-service.test.ts` | 16 条：净化 / 穿越 / 白名单 / 流式 / 上限 / 幂等 / 未规范化 dir |
+| `tests/integration/dashboard-server.test.ts` | 末尾 8 条：201 / header 名 / 穿越 / 400×2 / 413 / 500 / path 直接喂 ingest |
+
+### 5. 真机实测（`config/settings.ollama.yaml`，`data/corpus/*.pdf`）
+
+```
+POST /api/uploads?filename=dog.pdf
+→ 201 {"path":".../data/local/uploads/04350d166dc6-dog.pdf","filename":"dog.pdf",
+        "size":5294286,"sha256":"04350d166dc6e247…"}
+POST /api/ingest {path: 上面那个, collection: "uploadtest"} → 202 {"job_id":"aed49964-…"}
+→ job 2.66s 后 succeeded：chunk_count 2 / vector_count 2 / bm25_term_count 252 / image_count 9
+   进度事件序列：integrity 0/1→1/1、load 0/1→1/1、split 0/1→1/1、transform 0/3→3/3、encode/store …
+DELETE /api/documents/<doc_id>?collection=uploadtest → 四处（向量/BM25/图片/历史）都清干净
+```
+
+### 6. 踩到的坑（值得记）
+
+**相对路径 + `join` 规范化 → 我的越界检查误判**：配置里写的是 `./data/local/uploads`，
+`join('./data/local/uploads', 'x.pdf')` 会把开头的 `./` 规范化掉，于是
+`finalPath.startsWith(this.dir)` 恒为 false → 上传永远 400「落盘路径越界」。
+修法：构造函数里 `resolve(options.dir)` 统一成绝对路径，并把校验收紧成 `dirname(finalPath) === this.dir`
+（`startsWith` 对「同前缀的兄弟目录」也会放行，本来就不够严格）。已加回归用例。
+
+> 教训：**单测里我用的都是 `mkdtempSync` 得到的绝对路径**，所以这条 bug 只有真机烟测（配置里的相对路径）才照得出来 ——
+> 「真机跑一遍」不是形式，它照的是**配置形态**的差异。
+
+### 7. 还能再改的（v2）
+
+- **上传进度条**：现在只有一个 loading；要百分比得换 `XMLHttpRequest`（`fetch` 拿不到上传进度）。
+- **多文件 / 分片续传**：现在一次一个文件；多文件要 `multipart` 或多次请求。
+- **上传目录清理**：`uploads_dir` 只进不出（页面删文档不会删上传的源文件）—— 要不要联动删是策略问题（同一份文件可能被多个集合共用）。
 

@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { loadSettings } from '@/core/settings';
 import { createLocalBackend } from '@/dashboard/server/backend';
 import { DEFAULT_HOST, DEFAULT_PORT, createDashboardServer } from '@/dashboard/server/server';
+import { UploadService } from '@/dashboard/services/upload_service';
 
 export const USAGE = `用法：pnpm dashboard [选项]
 
@@ -138,8 +139,11 @@ export async function runDashboardCli(
 
   const staticDir =
     args.serveStatic && existsSync(DEFAULT_STATIC_DIR) ? DEFAULT_STATIC_DIR : undefined;
+  // 课 8 切片 10：浏览器上传的落盘目录来自配置（`ingestion.paths.uploads_dir`）
+  const uploads = new UploadService({ dir: settings.ingestion.paths.uploads_dir });
   const server = createDashboardServer(createLocalBackend({ settings }), {
     ...(staticDir === undefined ? {} : { staticDir }),
+    uploads,
   });
 
   try {

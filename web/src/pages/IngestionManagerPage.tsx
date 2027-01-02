@@ -6,9 +6,25 @@
  * 与 spec 的差异（写进 lesson 的已知上限）：spec 用 Streamlit 的 `st.file_uploader` 传文件，
  * 这里只填**服务器本地路径** —— 浏览器上传要 multipart 解析，v1 不做（服务跑在本机，填路径最省事）。
  */
-import { Alert, App, AutoComplete, Button, Card, Form, Input, Popconfirm, Progress, Space, Table, Tag } from 'antd';
+import {
+  Alert,
+  App,
+  AutoComplete,
+  Button,
+  Card,
+  Form,
+  Input,
+  Popconfirm,
+  Progress,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  Upload,
+} from 'antd';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
+import { UploadOutlined } from '@ant-design/icons';
 
 import { api } from '../api';
 import { progressPercent, useJob } from '../lib/useJob';
@@ -23,6 +39,9 @@ export function IngestionManagerPage(): ReactElement {
   const [collection, setCollection] = useState('docs');
   const [force, setForce] = useState(false);
   const [lastDelete, setLastDelete] = useState<DeleteResult | null>(null);
+  // 课 8 切片 10 · 浏览器上传：选中的文件 + 上传中状态
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   const reload = useCallback(async () => {
     const [stats, docs] = await Promise.all([api.collections(), api.documents()]);
@@ -42,8 +61,64 @@ export function IngestionManagerPage(): ReactElement {
     }
   }, [job?.status, job?.id, reload, message]);
 
+  /**
+   * 课 8 切片 10 · 浏览器上传 → 立刻摄取。
+   * 两步是分开的接口（`POST /api/uploads` 只落盘、`POST /api/ingest` 才花钱），
+   * 但页面上合成一个按钮：传完拿到 `path` 就直接喂给摄取。
+   */
+  const handleUploadAndIngest = async (): Promise<void> => {
+    if (pendingFile === null) {
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded = await api.uploadFile(pendingFile);
+      setPath(uploaded.path);
+      setPendingFile(null);
+      await start(() => api.startIngest({ path: uploaded.path, collection, force }));
+    } catch (caught) {
+      void message.error((caught as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <>
+      <Card size="small" title="浏览器上传（PDF / Markdown / 纯文本）" className="section-card">
+        <Space wrap>
+          <Upload
+            accept=".pdf,.md,.markdown,.txt"
+            maxCount={1}
+            fileList={
+              pendingFile === null
+                ? []
+                : [{ uid: 'pending', name: pendingFile.name, status: 'done' as const }]
+            }
+            beforeUpload={(file) => {
+              setPendingFile(file);
+              return false; // 不让 antd 自己发请求 —— 我们走自己的 /api/uploads
+            }}
+            onRemove={() => {
+              setPendingFile(null);
+            }}
+          >
+            <Button icon={<UploadOutlined />}>选择文件</Button>
+          </Upload>
+          <Button
+            type="primary"
+            disabled={pendingFile === null}
+            loading={uploading}
+            onClick={() => void handleUploadAndIngest()}
+          >
+            上传并摄取到「{collection}」
+          </Button>
+          <Typography.Text type="secondary">
+            最大 50MB；先落盘到 <code>uploads_dir</code>，再走同一条摄取链路（幂等/进度/任务都一样）
+          </Typography.Text>
+        </Space>
+      </Card>
+
       <Card size="small" title="触发摄取" className="section-card">
         <Form
           layout="inline"

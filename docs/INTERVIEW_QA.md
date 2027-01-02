@@ -486,4 +486,26 @@
 - 追问 / 陷阱：评估的「历史趋势」也靠它 —— `runEvaluation` 把 `metrics` + `verdict` 写进 evaluation trace 的 meta，
   否则 `logs/traces.jsonl` 里只有耗时，趋势图无从画起。
 
+**Q6：浏览器上传 PDF 你会怎么实现？（为什么不用 multipart / 不用 base64）**
+
+- 一句话答案：**原始字节流** —— `POST /api/uploads?filename=report.pdf`，body 就是 `File` 本身
+  （`fetch(url, { method:'POST', body: file })`，`File` 是 `Blob`，天然可当 body），
+  响应 201 `{path, filename, size, sha256}`；**上传只落盘，摄取仍走 `POST /api/ingest {path}`**。
+- 为什么不用 `multipart/form-data`：Node **没有内置 multipart 解析器**（要自己按 boundary 切或引 `busboy`）；
+  也不用 base64 塞 JSON（体积 +33%，还要把整个文件读成字符串再 parse，内存翻倍）。
+  代价说清楚：**一次一个文件**（文件名走 query / 头）。
+- 安全四条（这才是面试官真正想听的）：
+  1. **文件名不入路径**：落盘名 = `{sha256 前 12 位}-{净化后的 basename}`，
+     净化 = `basename` + 只留 `[A-Za-z0-9 中文 _ -]` → 路径穿越在结构上不存在；
+     兜底断言 `dirname(finalPath) === dir`（**不要用 `startsWith`**，它对「同前缀的兄弟目录」也放行）；
+  2. **扩展名白名单 = loader 能吃的**（`supportedExtensions()`）：不然要等到摄取才炸，那时已经花过 embedding 的钱；
+  3. **边读边计数**，超限立刻中断 + 删 `.tmp`（不「先落盘再判断」）；413 之后 `req.resume()` 排掉剩余请求体；
+  4. **sha256 前缀 = 内容寻址**：同名同内容幂等落到同一 path。
+- 结合代码：`src/dashboard/services/upload_service.ts`、`src/dashboard/server/server.ts`（`/api/uploads` 路由，
+  400/413/500 三档映射）、`src/core/settings.ts`（`ingestion.paths.uploads_dir`，**带 default** 所以老配置不破）、
+  `web/src/api.ts`（`uploadFile`）、`tests/unit/upload-service.test.ts`（16 条）。
+- 追问 / 陷阱：**我踩的坑** —— 配置里 `uploads_dir: ./data/local/uploads` 是相对路径，
+  `join` 会把 `./` 规范化掉，导致我那行 `startsWith(dir)` 恒 false、上传永远 400。
+  修法：构造函数 `resolve(dir)` 统一成绝对路径。**单测全用 `mkdtempSync` 的绝对路径，所以只有真机烟测才照得出来**。
+
 <!-- 课 9 起，逐节追加 -->

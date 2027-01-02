@@ -176,7 +176,11 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | **不加 `DataService`**（spec G3 的那层） | `DocumentManager` 已经封装了 Chroma/ImageStorage 读取，再加一层纯转发没价值（面试可讲「砍掉了哪一层」） |
 | 2027-01-02 | 前端引 **Ant Design 6 + `@ant-design/icons`**（用户要求企业级中后台风格）；**不引** router（`location.hash`）与图表库（手写瀑布图） | 表格/抽屉/进度条/描述列表是现成轮子；6 页路由与 `left%/width%` 色块自己写更可控；antd peer 是 `react >= 18`，React 19 直接可用 |
 | 2027-01-02 | 前端**逻辑下沉到 `web/src/lib/*.ts` 纯函数**（`waterfallLayout` / `rankDiff` / `progressPercent`）+ node 环境 vitest | 页面手验（spec 也是手动验证），而「条画歪了、名次算反了」只有单测抓得住；不引 jsdom |
-| 2027-01-02 | 已知上限（课 8）：无浏览器上传（只吃服务器路径）/ 评估无 per-case 进度 / 删除非事务 / 无鉴权 / antd 全量 1.1MB 未分包 | 都写进 `docs/lessons/lesson-08.md` 第六节，面试可以主动讲取舍 |
+| 2027-01-02 | 已知上限（课 8）：评估无 per-case 进度 / 删除非事务 / 无鉴权 / antd 全量 1.1MB 未分包（**「无浏览器上传」已在切片 10 补上**） | 都写进 `docs/lessons/lesson-08.md` 第六节，面试可以主动讲取舍 |
+| 2027-01-02 | 浏览器上传用**原始字节流**：`POST /api/uploads?filename=x.pdf`，body 就是 `File`（`fetch(url,{body:file})`）；**不用 multipart**（Node 无内置解析器）、**不用 base64 JSON**（+33% 体积） | 零依赖 + 流式；代价：一次一个文件（文件名走 query/头，非 ASCII 必须编码） |
+| 2027-01-02 | **上传只落盘、摄取仍走 `POST /api/ingest {path}`**（两个接口；页面合成「上传并摄取」按钮） | 复用 F5 进度 / 幂等跳过 / 任务轮询；传坏了能单独重试，不用重传 5MB |
+| 2027-01-02 | 上传安全四条：文件名不入路径（落盘 `{sha256 前12位}-{净化 basename}`，兜底断言 `dirname(finalPath) === dir`）/ 扩展名白名单 = `supportedExtensions()` / 边读边计数（超限删 `.tmp` + 413 + `req.resume()`）/ sha256 前缀内容寻址（同名同内容幂等） | 穿越在结构上不存在；白名单把「解析不了的文件」拦在花钱之前 |
+| 2027-01-02 | 新增 `ingestion.paths.uploads_dir`（默认 `./data/uploads`，**zod 带 default** 所以老配置不破）；`UploadService` 构造里 `resolve(dir)` | 真机烟测踩过：配置写相对路径 `./data/uploads`，`join` 规范化掉 `./` 后 `startsWith(dir)` 恒 false → 上传永远 400。**别用 `startsWith` 判越界**（同前缀兄弟目录也放行） |
 
 ## 7. 环境注意
 

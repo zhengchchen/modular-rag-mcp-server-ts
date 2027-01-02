@@ -659,4 +659,53 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - 仍待办：课 4 的「metadata 过滤下推」；课 7 的 `llm_judge` 真机验收；
   课 8 可加练：Dashboard 图片预览、前端分包（`manualChunks`）、评估 per-case 进度。
 
+---
+
+## 2027-01-02 · 会话 14：课 8 切片 10 —— 浏览器上传 PDF（补掉「已知上限 ①」）
+
+### 做了什么
+
+用户问「如何添加浏览器上传 pdf 功能」→ 出方案（原始字节流 / 不走 multipart / 不走 base64）→ TDD 落地。
+
+- **契约**：`POST /api/uploads?filename=report.pdf`（或 `X-Upload-Filename` 头），body = 文件原始字节，
+  201 `{path, filename, size, sha256}`；**上传只落盘**，摄取仍走 `POST /api/ingest {path}`（复用 F5 进度 + 幂等 + 轮询）。
+  错误三档：400（文件名/扩展名不对）、413（超上限，默认 50MB）、500 `uploads_disabled`（没注入 UploadService）。
+- **安全四条**：文件名不入路径（`{sha12}-{净化 basename}` + `dirname` 兜底断言）/ 扩展名白名单 = `supportedExtensions()`
+  / 边读边计数（超限删 `.tmp`，413 后 `req.resume()`）/ sha256 前缀 = 内容寻址（同名同内容幂等）。
+- **配置**：`ingestion.paths.uploads_dir`（默认 `./data/uploads`；**带 zod default**，老配置不破）；
+  两个 yaml 都加上（ollama 档用 `./data/local/uploads`）。
+- **前端**：`api.uploadFile(file)`（`fetch(url,{body:file})`）+ Ingestion 管理页「浏览器上传」卡片
+  （antd `Upload` + `beforeUpload` 拦截 → 自己的「上传并摄取」按钮 → 复用同一个 job 进度条）。
+
+### 提交
+
+| 内容 | 提交 |
+|---|---|
+| `feat: 课 8 切片 10 · 浏览器上传 PDF（原始字节流 + uploads_dir + Ingestion 页上传入口）` | 本会话收口提交 |
+
+### 验证
+
+- `pnpm test` → **79 files（73 passed / 6 skipped）/ 993 tests（984 passed / 9 skipped）**；`typecheck` + `typecheck:web` 0 错。
+- **真机烟测**（`--settings config/settings.ollama.yaml`，`data/corpus/*.pdf` 5.29MB）：
+  - 上传 → 201 `{path: ".../data/local/uploads/04350d166dc6-dog.pdf", size: 5294286, sha256: "04350d166dc6…"}`；
+  - `.exe` → 400「已支持：.markdown, .md, .pdf, .txt」；缺文件名 → 400；
+  - 拿 path 触发摄取 → job 2.66s `succeeded`（2 chunk / 252 term / 9 张图），进度事件
+    `integrity 0/1→1/1、load 0/1→1/1、split 0/1→1/1、transform 0/3→3/3…`；
+  - `DELETE /api/documents/:id?collection=uploadtest` → 四处清干净（历史 0 行 / image_index 0 行 / BM25 chunk 0 个）。
+
+### 踩到的坑（重要）
+
+- **相对路径 + `join` 规范化 → 越界检查误判**：配置写 `./data/local/uploads`，
+  `join('./data/local/uploads', 'x.pdf')` 会把开头的 `./` 规范化掉 → `finalPath.startsWith(this.dir)` 恒 false
+  → 上传永远 400「落盘路径越界」。修法：构造函数 `resolve(options.dir)`；并把校验收紧为
+  `dirname(finalPath) === this.dir`（`startsWith` 对同前缀兄弟目录也会放行，本来就不严）。已加回归用例。
+  **教训**：单测里的 dir 都是 `mkdtempSync` 的绝对路径 → 这条 bug 只有真机烟测照得出来。
+- 断言写错一次：把「同**内容**幂等」写成了「不同文件名也同 path」—— 实际契约是**同名同内容**才幂等
+  （同内容不同名 → 两个文件，不去重别人的东西）。改测试，不改实现。
+
+### 下一步
+
+- **课 9 · Agent Client**（DEV_SPEC 第 7 章）：TS 写 tool-calling 循环，Fake LLM 也能测。
+- 上传的 v2：上传进度条（要 `XMLHttpRequest`）、多文件（要 multipart 或多次请求）、`uploads_dir` 的回收策略。
+
 

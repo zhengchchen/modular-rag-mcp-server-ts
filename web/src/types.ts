@@ -160,3 +160,11 @@ export interface EvalHistoryRow {
   readonly total_elapsed_ms: number | null;
   readonly meta?: Readonly<Record<string, unknown>>;
 }
+
+/** 课 8 切片 10 · `POST /api/uploads` 的返回（`path` 直接喂给 `POST /api/ingest`） */
+export interface UploadResult {
+  readonly path: string;
+  readonly filename: string;
+  readonly size: number;
+  readonly sha256: string;
+}

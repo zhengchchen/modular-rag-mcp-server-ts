@@ -121,6 +121,8 @@ export const DEFAULT_INGESTION_PATHS = {
   bm25_dir: './data/db/bm25',
   integrity_db: './data/db/ingestion_history.db',
   image_db: './data/db/image_index.db',
+  /** 课 8 切片 10：Dashboard 浏览器上传的落盘目录（`POST /api/uploads`） */
+  uploads_dir: './data/uploads',
 } as const;
 
 const IngestionPathsSchema = z.object({
@@ -128,6 +130,8 @@ const IngestionPathsSchema = z.object({
   bm25_dir: z.string().min(1).default(DEFAULT_INGESTION_PATHS.bm25_dir),
   integrity_db: z.string().min(1).default(DEFAULT_INGESTION_PATHS.integrity_db),
   image_db: z.string().min(1).default(DEFAULT_INGESTION_PATHS.image_db),
+  // 带 default → 老配置（只写了前四个）照样校验通过（渐进增强，不是破坏性变更）
+  uploads_dir: z.string().min(1).default(DEFAULT_INGESTION_PATHS.uploads_dir),
 });
 
 /**

@@ -17,6 +17,7 @@ import type {
   OverviewResponse,
   TraceDict,
   TraceListResult,
+  UploadResult,
 } from './types';
 
 export class ApiError extends Error {
@@ -88,6 +89,17 @@ export const api = {
 
   evalHistory: async (): Promise<EvalHistoryRow[]> =>
     await request<EvalHistoryRow[]>('/api/eval-history'),
+
+  /**
+   * 课 8 切片 10 · 浏览器上传：**把 `File` 直接当 body 发原始字节**（不是 multipart，也不 base64）。
+   * 文件名走 query（非 ASCII 名字必须编码；HTTP 头只允许 latin1）。
+   */
+  uploadFile: async (file: File): Promise<UploadResult> =>
+    await request<UploadResult>(withQuery('/api/uploads', { filename: file.name }), {
+      method: 'POST',
+      body: file,
+      headers: { 'content-type': 'application/octet-stream' },
+    }),
 
   startIngest: async (input: {
     path: string;
