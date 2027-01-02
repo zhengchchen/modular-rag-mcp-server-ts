@@ -347,4 +347,66 @@
   2. `elapsedMs('不存在的段')` 返回 `undefined` 而不是 0（0 会被读成「有这段、耗时 0」）；
   3. 并行两路的耗时**不能相加**（`hybrid.recall` = max(dense, sparse) 而不是和），所以别拿子 span 之和去对总耗时。
 
-<!-- 课 7 起，逐节追加 -->
+## 课 7 · 评估体系（spec 阶段 H1~H5）
+
+**Q1：hit_rate、MRR、NDCG@K 有什么区别？为什么不只留一个？**
+
+- 一句话答案：**hit_rate = 能不能找到**（对排名完全不敏感）、**MRR = 第一个命中排第几**（只认第一个）、
+  **NDCG = 整个排序好不好**（所有相关项的位置都算）。只留一个都会漏掉一类退化。
+- 手算（测试钉住）：3 条样本相关 chunk 分别排第 1 / 第 3 / 没召回 → `hit_rate=0.667`、`mrr=0.444`、
+  `ndcg=(1 + 1/log2(4) + 0)/3`。NDCG 的两个易错点：**K 没显式给时 = 系统实际返回的条数**（否则「返回 1 条但命中」会被算成 0.63 分，那是召回少不是排序差）；
+  **IDCG 要按 `min(|相关|, K)` 截断**。
+- 结合代码：`src/libs/evaluator/custom_evaluator.ts`（`firstHitRank` / `ndcgOf` / `scoreMetric`）；
+  阈值 0.9 / 0.8 / 0.85 来自 DEV_SPEC 4.3 L1216（`src/core/evaluation/thresholds.ts`）。
+- 追问 / 陷阱：`retrievedIds: []` 是**合法**输入（评 0 分不报错），但 `expectedIds` 为空必须抛错（没有 ground truth 算不了命中）；
+  NDCG 这里是**二值相关性**（命中=1），没有分级标注（0/1/2/3）。
+
+**Q2：golden set 的 ground truth 为什么要「chunk id + 文件名」双轨？投影做在哪一层？**
+
+- 一句话答案：我们的 chunk id 是 `{doc_id}_{index:04d}_{hash8}`，**内容和 `chunk_size` 一改 id 全变** ——
+  写死 id 的 golden set 等于「调一次 chunk_size，全部样本变红」（那是噪音不是回归）；
+  文件名（`expected_sources`）稳定，所以两轨取并集。
+- 投影做在 **`EvalRunner`**（core 层）而不是改 `libs/evaluator` 契约：召回结果里来自期望文件的 chunk，
+  其 `chunk_id` **就地并入** `expectedIds`，于是 `hit_rate/mrr/ndcg` 的位数（MRR 的 `1/r`）不会被多加的假 id 挤歪。
+- 结合代码：`src/core/evaluation/golden_test_set.ts`（双轨 schema + `superRefine` 至少给一条）、
+  `src/core/evaluation/eval_runner.ts`（`matchRank` / `toEvalCase`）。
+- 追问 / 陷阱：**一条都没召回到期望文件时 `expectedIds` 会变空** → 会撞上 Evaluator 契约 3（空 ground truth 抛错）；
+  但那是**合法的 0 命中**，所以兜 `source:<文件名>` 这种永不匹配的占位，让它老实评 0 分。
+
+**Q3：LLM-as-judge 怎么防止它乱说？为什么不做 faithfulness？**
+
+- 一句话答案：**把 LLM 当不可信输入** —— 一条样本一次 chat、片段编号、要求 JSON、zod 校验；
+  **漏评的 index 当「不相关」、幻觉 index 忽略**、解析失败抛 `LibsError`（**不静默给 0 分**）。
+  `faithfulness` 要评「生成的答案」，而我们这条链路不生成答案（MCP 返回拼接引用）→ 老实不做。
+- 结合代码：`src/libs/evaluator/llm_judge_evaluator.ts`（`scoreCase` / `parseJudgments` / `OUTPUT_FORMAT_HINT`）；
+  `EvalCase` 因此新增**可选** `retrievedTexts`（判相关性必须看正文）；`retrievedIds: []` 时 0 分且**一次 LLM 都不调**。
+- 追问 / 陷阱：
+  1. 为什么要编号而不是直接把候选 id 给模型？chunk id 是 24 位哈希，模型照抄会抄错 → 编号 1..k 最稳；
+  2. 为什么把输出格式写进代码（`OUTPUT_FORMAT_HINT`）而不是 prompt 文件？改 prompt 不该破坏解析；
+  3. 为什么不在 `libs` 层回退成 0 分？「评出来不相关」和「没评成」混在一起，指标就没法信了（同课 2 LLMReranker 的决策）。
+
+**Q4：评估阈值为什么放配置？门控测试为什么默认 skip？`missing` 为什么算不通过？**
+
+- 一句话答案：调阈值是**日常动作**，写死在测试里等于「调参 = 改测试」（同 `retrieval.k1/b`）；
+  真机评估要**花钱**（embedding）且依赖 gitignored 的 `data/`，所以 `RUN_EVAL_TESTS=1` 门控，默认 `pnpm test` 秒过；
+  **配了阈值却没算那个指标 = 这道闸门根本没关上**，不能默认放行。
+- 结合代码：`src/core/settings.ts`（`evaluation.thresholds` 的 zod 默认值来自 `DEFAULT_EVAL_THRESHOLDS`，**单一来源**）、
+  `src/core/evaluation/thresholds.ts`（`evaluateThresholds`：`>=` 语义 / `failures` / `missing`）、
+  `tests/e2e/recall.test.ts`（读配置阈值，不写死数字）。
+- 追问 / 陷阱：真机结果怎么读？`golden` 集合 13 条样本 → `hit_rate=1.0000 / mrr=0.9038 / ndcg=0.9010`（1.77s），
+  两条非第一位样本都是「语义很近的兄弟文档」—— 这正是将来换 reranker 时要盯的数字；
+  报告里有、阈值表里没有的指标（`context_precision`）**不算失败**（不参与门控）。
+
+**Q5：`EvalRunner`、`CompositeEvaluator` 为什么各占一层？`pnpm evaluate` 的退出码为什么这样定？**
+
+- 一句话答案：检索（`QueryEngineLike`）与算分（`BaseEvaluator`）是两拨组件，**粘合只有一处**才不会两个调用方各粘一份；
+  `CompositeEvaluator` 只管「并行跑完再合并」（不是 libs 层的可插拔后端），同名指标冲突直接抛错（分不清来源就别合）。
+- 结合代码：`src/core/evaluation/eval_runner.ts`（`useRerank` 开关 → Rerank 前后对比；`eval.retrieve` / `eval.score` 埋点）、
+  `src/core/evaluation/composite_evaluator.ts`（`Promise.all` 并行、子 evaluator 抛错整体抛、自己也是 `BaseEvaluator` 所以跑同一份契约）、
+  `scripts/evaluate.ts`（`runEvaluateCli` 返回退出码，不调 `process.exit`）。
+- 退出码语义：**0 通过 / 1 阈值未达标或评估失败 / 2 参数、配置或 golden set 读不了** —— 与 ingest（C15）、query（D7）一致；
+  「未达标给 1」让 CI 能直接 `if pnpm evaluate; then`，同时 stderr 打出「哪项没过、差多少」。
+- 追问 / 陷阱：评估也留 trace（`trace_type: 'evaluation'`，成功与失败都 `collect`）——「哪条样本慢」和「检索哪段慢」是同一类问题；
+  评估报告走 stdout（一行 JSON，`jq` 友好），诊断走 stderr。
+
+<!-- 课 8 起，逐节追加 -->

@@ -110,13 +110,19 @@
 
 ---
 
-### 课 7：评估体系 ⬜
+### 课 7：评估体系 ✅
 
-- **目标**：自研指标 `hit_rate` / `MRR` + LLM-as-judge（faithfulness）；golden test set 回归。
+- **目标**：自研指标 `hit_rate` / `MRR` / `NDCG@K` + LLM-as-judge（`context_precision`）；golden test set 回归 + 阈值门控。
 - **对应**：DEV_SPEC H 阶段（原 Ragas → 本仓库自研，见 `LEARNING_PLAN.md` §4）。
-- **产出**：`src/libs/evaluator/**`、`src/observability/evaluation/**`、`tests/fixtures/golden_test_set.json`、`tests/unit/custom-evaluator.test.ts`。
-- **验收**：给定 query + retrieved_ids + golden_ids 输出稳定 metrics；无 LLM key 时仍可跑检索类指标。
-- **测试**：`pnpm test -- tests/unit/custom-evaluator.test.ts`
+- **产出**（实际落位与下面原计划略有差异，**编排层放 `core/evaluation/`** 而不是 `src/observability/evaluation/`，理由见 lesson-07）：
+  `src/core/evaluation/{golden_test_set,eval_runner,composite_evaluator,thresholds}.ts`、
+  `src/libs/evaluator/llm_judge_evaluator.ts`、`CustomEvaluator` 补 `ndcg`、
+  `scripts/evaluate.ts`（`pnpm evaluate`）、`tests/fixtures/golden_test_set.json`（+ `.real.json`）、
+  `tests/unit/{golden-test-set,eval-runner,composite-evaluator,eval-thresholds,llm-judge-evaluator}.test.ts`、
+  `tests/e2e/{evaluate-cli,recall}.test.ts`。
+- **验收**：给定 query + retrieved_ids + golden_ids 输出稳定 metrics；无 LLM key 时仍可跑检索类指标（`pnpm test` 全绿）；
+  真语料门控（`RUN_EVAL_TESTS=1`）达 4.3 L1216 达标线。
+- **测试**：`pnpm test`（离线条）；`RUN_EVAL_TESTS=1 pnpm exec vitest run tests/e2e/recall.test.ts`（真语料）
 
 ---
 

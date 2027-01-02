@@ -460,3 +460,77 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - 之后：课 8 Dashboard（G，含 F5 `on_progress`、读 `logs/traces.jsonl` 的 TraceService）→ 课 9 Agent Client。
 - 课 4 遗留的「metadata 过滤下推」仍待办（lesson-04 第五节）。
 
+---
+
+## 2027-01-02 · 会话 11：课 7 · 评估体系（spec 阶段 H：H1~H5）
+
+### 先出的技术方案（用户确认「按建议来」→ D1~D5 全部照建议）
+
+| 决策点 | 选择 |
+|---|---|
+| D1 编排层落位 | **`src/core/evaluation/`**（不是 spec 的 `src/observability/evaluation/`） |
+| D2 H1「Ragas」 | 自研 **`llm_judge`** 后端（`context_precision`）；`ragas`/`deepeval` 枚举保留不注册（fail-fast） |
+| D3 golden set 命中判定 | **`expected_chunk_ids` ∪ `expected_sources`（文件名）双轨**，投影在 `EvalRunner` |
+| D4 阈值 | **进配置**（`settings.evaluation.thresholds`，默认 0.9/0.8/0.85，单一来源） |
+| D5 真实语料 | **扩**：`golden` 集合 = `docs/lessons/*.md`（93 chunk），13 条样本 |
+
+### 切片与提交
+
+| 切片 | 内容 | 提交 |
+|---|---|---|
+| 1 | `core/evaluation/golden_test_set.ts`（zod 契约 + `parseGoldenTestSet` / `loadGoldenTestSet`）+ 夹具 | `07d24dc` |
+| 2 | `core/evaluation/eval_runner.ts`（检索 → `EvalCase` → 指标 + `eval.*` 埋点 + `useRerank`） | `7658507` |
+| 3 | `core/evaluation/composite_evaluator.ts`（并行汇总 + 同名指标冲突 fail-fast） | `f896d70` |
+| 4 | `CustomEvaluator` 补 **`ndcg`** + `core/evaluation/thresholds.ts` + `settings.evaluation.thresholds` | `ec1b590` |
+| 5 | `libs/evaluator/llm_judge_evaluator.ts` + 工厂注册 + `config/prompts/context_judge.txt` + `EvalCase.retrievedTexts` | `53a400f` |
+| 6 | `scripts/evaluate.ts`（`pnpm evaluate`）+ e2e（9 例） | `c149b32` |
+| 7 | `tests/e2e/recall.test.ts`（`RUN_EVAL_TESTS=1` 门控）+ `golden_test_set.real.json` | `a4b9615` |
+| 8 | 收口：`docs/lessons/lesson-07.md` + 5 题 + 12 条 ADR + 进度表 + 本日志 | 收口提交 |
+
+### 本课立住的几个决定（已进 `AGENTS.md` ADR 表）
+
+1. **双轨 ground truth**：chunk id 含内容哈希 → 改 `chunk_size` 就全变；文件名稳定。
+   双轨**在 `EvalRunner` 投影**（期望文件命中的 `chunk_id` 并入 `expectedIds`），不动 libs 契约；
+   0 命中时兜 `source:<名>` 占位（否则撞 Evaluator 契约 3 的「`expectedIds` 空 → 抛错」）。
+2. **三个无 LLM 指标的分工**：hit_rate（找到没）/ MRR（第一个排第几）/ **NDCG**（整个排序）——
+   NDCG 的两个坑：K 未传 = 返回条数、IDCG 按 `min(|相关|,K)` 截断。
+3. **阈值门控是纯函数**：`>=` 语义、`missing`（配了阈值却算不出该指标）**算不通过**、非门控指标不算失败。
+4. **LLM-as-judge 只做 `context_precision`**：`faithfulness` 要「答案」而本链路不生成答案 → 不做并写清；
+   LLM 输出按不可信输入处理（编号 + JSON + zod；漏评当不相关、幻觉忽略、解析失败抛错、空召回不花钱）。
+5. **`CompositeEvaluator` 是组合不是新后端**：放 core，但继承 `BaseEvaluator` → 跑同一份契约夹具；子抛错整体抛。
+6. **`pnpm evaluate` 与 ingest/query 同款退出码**（0/1/2）+ stdout 一行 JSON + stderr 人读小结 + `trace_type: 'evaluation'` 落盘。
+
+### 验证
+
+- `pnpm typecheck` → 0 错。
+- `pnpm test`（默认、离线）→ **69 files（63 passed / 6 skipped）/ 864 tests（855 passed / 9 skipped）**，1.7s。
+- 真语料门控 `RUN_EVAL_TESTS=1 pnpm exec vitest run tests/e2e/recall.test.ts` → **1 passed（1.77s）**：
+  `golden` 集合（93 chunk / 1841 BM25 词项）13 条样本 → **hit_rate=1.0000 / mrr=0.9038 / ndcg=0.9010**
+  （阈值 0.9 / 0.8 / 0.85 → 通过）。两条未排第 1 的样本：`rerank 后端失败或超时怎么回退` → rank 2；
+  `MCP 工具出错时返回协议错误还是 isError` → rank 4（前 3 名都是 lesson-01 的兄弟 chunk）。
+
+### 踩到的坑（给下一次会话）
+
+- **先失败测试又抓到一个**：`query: '  '` 能过 `z.string().min(1)`（空格也是长度 2）→ 改 `.trim().min(1)`。
+- **`runEvaluatorContract` 内部有 `describe(...)`** → 只能**顶层**调，塞进 `it()` 里 vitest 直接报
+  「Calling the suite function inside test function is not allowed」。
+- **加 `ndcg` 撞了 4 处旧断言**：`CustomEvaluator` 默认指标从 2 个变 3 个
+  （`custom-evaluator` / `composite-evaluator` / `eval-runner` 的 metrics 列表）；
+  另有 1 例用 `metrics: ['ndcg']` 当「不支持指标」的反例 → 改成 `faithfulness`。**新增指标要 grep 旧断言**。
+- **`evaluationSettings()` 测试助手**：`EvaluationSettings` 因 `thresholds` 有默认值变成**必有字段** → 所有手搓
+  `EvaluationSettings` 的地方要补 `thresholds`（只此一处：`evaluator-factory.test.ts`）。
+- **摄取 `golden` 语料要关 LLM**：本地 `settings.local.yaml` 开着 `use_llm: true`（课 3 留下的），
+  LLM 调用 16s/次会拖死摄取；做法 = 写一份 `/tmp` 的临时 settings（embedding 凭据照抄、`use_llm: false`），
+  `pnpm ingest --collection golden --path docs/lessons --settings /tmp/...`。
+- 环境：`run_commands` 的 shell 集成照旧坏（exit 130 + 回放旧屏）；用
+  `nohup sh -c '... > /tmp/x.txt 2>&1' > /dev/null 2>&1 &` + `read_files` 读 `/tmp/x.txt`。
+  **`nohup` 后必须 `> /dev/null 2>&1`**，否则会在仓库根生成 `nohup.out` 脏文件。
+
+### 下一步
+
+- **课 8 · Dashboard（spec 阶段 G，选做）**：React 轻量版六页面 + 课 6 欠的 **F5 `on_progress`** +
+  读 `logs/traces.jsonl` 的 TraceService；评估面板直接吃课 7 的 `EvalRunner` 报告
+  （`trace_type: 'evaluation'` 的记录里已经带指标）。
+- 之后：课 9 Agent Client（tool-calling 循环调自己的 MCP Server）。
+- 仍待办：课 4 遗留的「metadata 过滤下推」；`llm_judge` 的真机验收测试（本课只做了桩 LLM 单测）。
+
