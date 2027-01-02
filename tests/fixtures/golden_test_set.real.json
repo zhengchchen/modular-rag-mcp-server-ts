@@ -1,0 +1,57 @@
+{
+  "_comment": "课 7 · 真实语料 golden set（集合 golden = docs/lessons/*.md，由 `pnpm ingest --collection golden --path docs/lessons` 摄取）。只用 expected_sources（文件名）当 ground truth：chunk id 会随 chunk_size 变，文件名稳定。",
+  "test_cases": [
+    {
+      "query": "Settings 为什么用 zod 做运行时校验",
+      "expected_sources": ["lesson-00.md"]
+    },
+    {
+      "query": "为什么 MCP 的日志必须写 stderr 不能写 stdout",
+      "expected_sources": ["lesson-01.md"]
+    },
+    {
+      "query": "工厂为什么做成可注入的 ProviderRegistry 而不是单例",
+      "expected_sources": ["lesson-02.md"]
+    },
+    {
+      "query": "chunk 之间为什么要 overlap 重叠",
+      "expected_sources": ["lesson-03.md"]
+    },
+    {
+      "query": "幂等去重为什么必须在编码之前判断",
+      "expected_sources": ["lesson-03.md"]
+    },
+    {
+      "query": "BM25 的 IDF 为什么改成 Lucene 恒正版",
+      "expected_sources": ["lesson-04.md"]
+    },
+    {
+      "query": "RRF 融合为什么只看排名不看原始分数",
+      "expected_sources": ["lesson-04.md"]
+    },
+    {
+      "query": "rerank 后端失败或超时怎么回退",
+      "expected_sources": ["lesson-04.md"]
+    },
+    {
+      "query": "MCP 工具出错时返回协议错误还是 isError",
+      "expected_sources": ["lesson-05.md"]
+    },
+    {
+      "query": "懒加载为什么缓存 promise 而不是缓存结果",
+      "expected_sources": ["lesson-05.md"]
+    },
+    {
+      "query": "父子 span 为什么用 AsyncLocalStorage 而不是实例里的栈",
+      "expected_sources": ["lesson-06.md"]
+    },
+    {
+      "query": "trace 落盘为什么用 jsonl 而不是 sqlite",
+      "expected_sources": ["lesson-06.md"]
+    },
+    {
+      "query": "trace log metric 三者有什么区别",
+      "expected_sources": ["lesson-06.md"]
+    }
+  ]
+}
