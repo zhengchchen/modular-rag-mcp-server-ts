@@ -891,7 +891,7 @@ sparse 是**每集合一个 JSON 文件**，`collection` 又是 MCP 的可选参
 
 | 文件 | 改动 |
 |---|---|
-| `.claude/skills/project-review/references/question_bank.md` | **9 章 71 题的「参考答案要点」全部改写为 TS 口径**（题号 / 题量 / 难度分布不变）；加「TS 代码位置」进要点；开头说明事实来源 |
+| `.claude/skills/project-review/references/question_bank.md` | **9 章 75 题的「参考答案要点」全部改写为 TS 口径**（题号与题目一个没动）；加「TS 代码位置」进要点；开头说明事实来源 |
 | `.claude/skills/project-review/SKILL.md` | 修进度文件路径（`.github/...` → 实际 `.claude/skills/project-review/review_progress.md`）；教学原则加「本仓库是 TS 版，一律用 TS 类名/文件名」 |
 | `.claude/skills/interview-prep/references/project_knowledge.md` | **9 个模块全改**（Hybrid Search / Reranker / Ingestion / 可插拔 / MCP / DocumentManager / 可观测性+Dashboard / 评估 / 工程化）+ 露馅表按 TS 重写 + 新增「加分信号」 |
 | `.claude/skills/interview-prep/references/question_bank.md` | 三方向题池里 Python 味题面全部重写（追问池 / 简历 P2·P3 / 方向 3 的 C·E·F·G 组）；修正方向 3 实为 **65 道**（原写 55，与实际行数不符） |
@@ -899,6 +899,20 @@ sparse 是**每集合一个 JSON 文件**，`collection` 又是 MCP 的可选参
 | `.claude/skills/resume-writer/references/project_highlights.md` | 10 大亮点的技术栈改正（Streamlit→React+antd、Chroma→LanceDB、Ragas→自研、1198 测试→1038 用例、`pip install`→`pnpm install`）；Agent 亮点标注「课 9 尚未实现，别写成已完成」 |
 | `.claude/skills/resume-writer/SKILL.md` · `interview-prep/SKILL.md` | 追问示例的 Chroma → LanceDB；interview-prep 加「知识库口径 = TS 版」段落 |
 | `.claude/skills/project-review/review_progress.md` | 加一行备注：题库已 TS 化、进度继续有效（1-01 良好） |
+
+### 验证时抓到的两处旧统计错误（已一并改正）
+
+| 项 | 旧写 | 实际（按行数点算） |
+|---|---|---|
+| project-review 题库总题数 | 71 | **75** |
+| 第 2 章题数 | 18 | **22**（2A 5 + 2B 4 + 2C 5 + 2D 5 + 2E 3） |
+| 难度分布 | ⭐17 / ⭐⭐33 / ⭐⭐⭐21 | **⭐17 / ⭐⭐41 / ⭐⭐⭐17**（逐章重算，写进 question_bank 统计表） |
+| interview-prep 方向 3 题池 | 55 道 | **65**（A10 / B8 / C12 / D10 / E8 / F10 / G7） |
+| report_template 预置答案 | 12 道 | **14 段**（锚点数） |
+
+> 同步改了：`project-review/SKILL.md`（只写题数的位置：18→22、71→75、两处难度分布表）、
+> `review_progress.md`（1/71→1/75、0/18→0/22）、`interview-prep/SKILL.md`（55→65）。
+> **题号一个都没改**，所以进度文件里已完成的 1-01 继续有效。
 
 ### 口径对照（写进题库的统一词表）
 
