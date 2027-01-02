@@ -44,7 +44,7 @@
 ```bash
 pnpm install
 pnpm dev           # tsx src/cli.ts：启动 stdio MCP Server（由 MCP Client 拉起才有意义）
-pnpm test          # vitest run（当前 78 files / 969 tests）
+pnpm test          # vitest run（当前 80 files / 1038 tests）
 pnpm typecheck     # tsc --noEmit（Node 侧）
 pnpm typecheck:web # tsc -p web/tsconfig.json --noEmit（浏览器侧）
 pnpm build         # tsup → dist/index.js

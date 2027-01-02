@@ -542,4 +542,56 @@
 - 一句话原则：**默认值不该产生用户不知道的副作用**（悄悄新建一个 `docs` 集合，
   下次 `list_collections` 里就多一个他自己没建过的东西）。「方便」不能牺牲「可解释」。
 
+**Q9：不指定集合时，为什么 Dense 有结果、Sparse 一条都没有？跨集合为什么不能直接比 BM25 分数？**（课 8 补丁）
+
+- 症状：Dashboard 的 Query 追踪页，`集合 =（不限）` → `Dense 召回（10）`、`Sparse / BM25 召回（0）`。
+- 根因（**存储形态不对称**，不是索引坏了）：
+  - Dense：所有 chunk 在**同一张 LanceDB 表**里，集合名只是 chunk metadata → 不传集合也查全表；
+  - Sparse：**每集合一个 JSON 文件** `{bm25_dir}/{collection}.json` → 没有集合名就不知道该读哪个文件。
+  而 MCP `query_knowledge_hub` 的 `collection` 是**可选**参数 → 不传就进了
+  `hybrid_search` 里 `if (collection === undefined) return []` 那条分支（而且**一个 span 都不留**）。
+  证据：那条 trace 里连 `sparse.load` 都没有（不是"跑了但 0 命中"），`meta.collection: null`。
+- 修法：**fan-out + 按名次合并**——
+  `BM25Indexer.listCollections()`（枚举 `bm25_dir` 里的 `*.json`，名单以**索引目录**为事实来源，
+  不是 sqlite 历史）→ `SparseRetriever.retrieveAll()` 逐集合 `load + score` →
+  `mergeRankedLists()` 用 **RRF（k = `retrieval.rrf_k`）** 合并 → 再回向量库 `getByIds` 取正文。
+- 为什么不能按分数混排（**这题的关键**）：BM25 的分数依赖语料级统计 N / avgdl / df，
+  而它们**每个集合各算各的** → 8 篇文档的集合里随便一个词分都很高、90 篇文档的集合里同样的词分就低。
+  跨集合比较 BM25 分是**量纲不可比**（和「dense 的 cosine 与 BM25 不能加权求和」同一个道理）。
+  只看名次（RRF）天然免疫量纲问题。
+- 代价（要主动说）：合并后的 score 是 RRF 分（≈0.01 量级）**不是 BM25 分** →
+  trace 里显式写 `merged_by: 'rrf-rank'` + `collection_count`，页面也标一句「不能与 Dense 分数比大小」；
+  M 个集合 = M 次读盘 + M 次打分；`SparseRetrieverLike.retrieveAll` 设成**必选**（可选会让替身漏实现而测试仍绿）。
+- 更深的教训（**可观测性**）：这个 bug 能躺很久，是因为页面只说「这一路没有召回（或没有排名快照）」，
+  分不清「没索引 / 没提取到关键词 / 关键词没命中」。所以顺手补了 `sparse.skip` 段 + `reason`
+  （`no_keywords` / `no_index` / `no_match` / `no_store_record`），前端 `sparseEmptyText()` 按原因给文案。
+  **可观测性缺失会把 bug 伪装成正常现象。**
+- 结合代码：`src/ingestion/storage/bm25_indexer.ts`（`listCollections`）、
+  `src/core/query_engine/sparse_retriever.ts`（`retrieveAll` / `mergeRankedLists` / `recordSkip`）、
+  `src/core/query_engine/hybrid_search.ts`（`retrieveSparse`）、`web/src/lib/trace.ts`（`sparseEmptyText`）。
+  真机：不传集合的查询 → `sparse.load.collections=['local']`、`sparse.score.merged_by='rrf-rank'`、
+  `sparse.fetch id_count=20`。
+
+**Q10：trace 里只有 `chunk_id`，页面怎么显示文件名？为什么不把文件路径写进 trace？**（课 8 补丁）
+
+- 约束：排名快照只有 `chunk_id` + `score` —— **正文与 metadata 绝不进 append-only 的 jsonl**
+  （课 8 契约；10 条 × 4 段 × 每条几十字节会让文件涨 3~5 倍）。所以文件名只能**反查**。
+- 反查怎么走：`chunk_id = {doc_id}_{index:04d}_{hash8}`（课 3 C4 契约）→ 第一段就是 `doc_id`
+  → 复用 `SQLiteIntegrityChecker.listHistoryByDocId`（`substr(file_hash,1,16)`）拿 `file_path` / `collection`。
+- 接口设计：`GET /api/chunks/resolve?ids=a,b,c`（**轻量**：不取正文；去重；> 200 个 → 400）
+  → `[{chunk_id, doc_id, file_path, collection, chunk_index}]`，`file_path: null` = 未知来源（**不编造**）。
+  为什么不直接用 `/api/documents/:docId` 取文件名：那个接口会拉整篇文档的全部 chunk 正文 + 图片，
+  20 行表格会放大成几十次重查询。同一个 doc 只查一次历史（一次检索的 10 条常常来自 2~3 篇文档）。
+- 前端三个细节：**一条 trace 只发一次请求**（key = 去重排序后的 id 串）；
+  **失败静默降级成空 Map**（反查挂了只让文件名显示「未知来源」，不能把整页 trace 打崩）；
+  反查还没回来时用 `docIdOfChunkId()` 本地解析 `doc_id` 兜底 —— 点 `chunk_id` 开抽屉**不依赖**反查成功。
+- 点开之后：抽屉是**公共组件** `DocumentDetailDrawer`（数据浏览器与 Query 追踪页共用，
+  带 `highlightChunkId` → 高亮 + `scrollIntoView` 滚到本次命中的那一块）。
+  顺带把 `DataBrowserPage` 里那份重复实现删了。
+- 结合代码：`src/ingestion/document_manager.ts`（`resolveChunks` / `parseChunkId`）、
+  `src/dashboard/server/server.ts`（`/api/chunks/resolve`）、
+  `web/src/pages/QueryTracesPage.tsx`（`useChunkRefs`）、`web/src/components/DocumentDetailDrawer.tsx`。
+  真机：`ids=0bb30719c5dfd40f_0007_2a7cb6da,1c7101686015afff_0004_c6174c2c`
+  → `file_path` 分别是 `docs/lessons/lesson-07.md` / `lesson-05.md`（`collection: local`）。
+
 <!-- 课 9 起，逐节追加 -->

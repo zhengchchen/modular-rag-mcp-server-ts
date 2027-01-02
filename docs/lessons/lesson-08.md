@@ -79,7 +79,7 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 | 2 | 数据浏览器 | `DataBrowserPage.tsx` | `GET /api/documents`、`GET /api/documents/:docId` |
 | 3 | Ingestion 管理 | `IngestionManagerPage.tsx` | `POST /api/ingest` + 轮询、`DELETE /api/documents/:docId` |
 | 4 | Ingestion 追踪 | `IngestionTracesPage.tsx` | `GET /api/traces?type=ingestion` + 瀑布图 |
-| 5 | Query 追踪 | `QueryTracesPage.tsx` | `GET /api/traces?type=query` + 两路对比 + Rerank 前后 |
+| 5 | Query 追踪 | `QueryTracesPage.tsx` | `GET /api/traces?type=query` + 两路对比 + Rerank 前后；补丁后加 `GET /api/chunks/resolve`（文件名）与 `GET /api/documents/:docId`（点 chunk_id 开抽屉） |
 | 6 | 评估面板 | `EvaluationPage.tsx` | `POST /api/evaluate` + 轮询 + `GET /api/eval-history` |
 
 ---
@@ -357,4 +357,123 @@ store: { ingest: {job,error}, evaluation: {job,error} }  ← 按 kind 分槽（�
 - 为什么 `useState` 存的任务状态切路由会丢？状态该归谁？
 - `useSyncExternalStore` 是干什么的？为什么 `getSnapshot` 必须引用稳定？
 - 长任务状态放模块单例，代价是什么？（不随路由销毁 → 要自己管清理；服务端 job 表重启即失）
+
+---
+
+## 十一、课 8 补丁：两个「用着用着才发现」的问题
+
+> 起因：用户截图 —— Query 追踪页 **`Sparse / BM25 召回（0）`**，而且三条快照只显示 `chunk_id`。
+> 第一件是真 bug（不是显示问题），第二件是「信息不够用」。
+
+### 问题 ①：Sparse 召回一直是空的
+
+**症状**：`集合 =（不限）` 的查询，Dense 有 10 条、Sparse 0 条。
+
+**证据**（`logs/traces.jsonl` 那条 query trace 的原文）：
+
+```jsonc
+"meta": { "query": "mcp", "collection": null, ... }
+"stages": [ query_processing, dense.embed, dense.query, hybrid.recall, fusion, rerank.rank ]
+            ↑ 没有 sparse.load / sparse.score / sparse.fetch —— 稀疏路**一次都没跑**
+```
+
+**根因**：两路存储形态本来就不对称 ——
+
+| | 存储形态 | 不指定集合时 |
+|---|---|---|
+| Dense | 所有 chunk 在**同一张 LanceDB 表**里（集合名只是 chunk metadata） | 查全表 → 有结果 |
+| Sparse | **每集合一个 JSON 文件** `{bm25_dir}/{collection}.json`（C11 契约） | 不知道读哪个文件 → 跳过 |
+
+而 `collection` 在 MCP 工具里是**可选**参数 → 只要不传，就必然走
+`hybrid_search.ts` 里那句 `if (collection === undefined) { warn; return [] }`。
+真实数据里 `data/db/bm25/` 明明有 `corpus.json` 和 `golden.json` 两个索引，一个都没被读取。
+
+**为什么躺了这么久没人发现**：页面上这一路只有一句「这一路没有召回（或没有排名快照）」，
+分不清「没索引 / 没提取到关键词 / 关键词没命中」——**可观测性缺失把 bug 伪装成了正常现象**。
+
+**修法 A（真修）**：没有集合名 → 枚举所有索引、各查一遍、按名次合并
+
+1. `BM25Indexer.listCollections()`：读 `bm25_dir` 里的 `*.json`（`.json.tmp` 不算、名字过
+   `COLLECTION_NAME_RE` 才认、目录不存在 → `[]`）。名单取自**索引目录**而不是 sqlite 历史 ——
+   索引文件才是「能不能查」的事实来源。
+2. `SparseRetriever.retrieveAll()`：逐集合 `load + score` → **按名次合并**（`mergeRankedLists`，RRF `k=rrf_k`）。
+   **不能按分数排**：每个集合的 N / avgdl / df 各算各的 → BM25 分数跨集合**量纲不可比**
+   （8 篇文档的集合里随便一个词分都很高）。合并后的 score 是 RRF 分（≈0.01 量级），
+   所以 trace 里显式写 `merged_by: 'rrf-rank'`，页面也加了一句提示「不能与 Dense 分数比大小」。
+3. `HybridSearch.retrieveSparse`：`collection === undefined` → 走 `retrieveAll`；
+   `SparseRetrieverLike.retrieveAll` 设为**必选**（可选会让「替身忘记实现 → 测试还是绿的」重演）。
+4. trace：`sparse.load` 记 `{collections, collection_count}`，`sparse.score` 记合并后的 `top`
+   —— 页面 `readSnapshot(stageOf(trace,'sparse.score'),'top')` **零改动**就显示出来了。
+
+**修法 B（让空因可见）**：`sparse.skip` 段 + `reason`
+
+| reason | 含义 |
+|---|---|
+| `no_keywords` | 问句没提取到关键词（QueryProcessor 只留长度 ≥2 的非数字词） |
+| `no_index` | 该集合没索引 / 一个索引都没有（先 `pnpm ingest`） |
+| `no_match` | 索引读到了，但关键词在语料里没命中 |
+| `no_store_record` | 倒排表命中了，但向量库里已没有这些 chunk（刚被删过） |
+
+前端 `sparseEmptyText(reason)` 按这四种给不同文案（纯函数，有单测）；有命中时**不写**这一段落。
+
+**代价（写在明处）**
+- M 个集合 = M 次读盘 + M 次打分（当前语料 2 个集合，毫秒级）；
+- 合并分不是 BM25 分 → 不能与 dense 分数直接比（靠 trace 字段 + 页面提示说清）；
+- 改掉了一条钉住旧行为的测试（`hybrid-search.test.ts`「没有 collection → 跳过稀疏路」）——
+  这是**有意的契约变更**。
+
+### 问题 ②：只显示 `chunk_id` → 文件名 + 点开看文档详情
+
+**约束**：trace 的排名快照只有 `chunk_id` + `score`（课 8 契约：正文与 metadata 绝不进
+append-only 的 jsonl）。所以文件名只能**反查**，不能靠 trace 自带。
+
+**方案**：`chunk_id` 第一段就是 `doc_id`（`{doc_id}_{index:04d}_{hash8}`）→ 复用
+`integrity.listHistoryByDocId`（`substr(file_hash,1,16)`）拿 `file_path` / `collection`。
+
+```
+GET /api/chunks/resolve?ids=a,b,c     （去重；> 200 个 → 400）
+→ 200 [{ chunk_id, doc_id, file_path, collection, chunk_index }]   file_path: null = 未知来源
+```
+
+**为什么不直接把 file_path 写进 trace**：jsonl 是 append-only，10 条 × 4 段 × 每条几十字节
+会让文件涨 3~5 倍；而且 `rankSnapshot` 的契约就是「只留 id + 分数」。
+
+**为什么不调 `/api/documents/:docId` 取文件名**：那个接口会拉整篇文档的全部 chunk 正文 + 图片，
+20 行表格会放大成几十次重查询。所以专门给了一个**轻量**（不取正文）的批量反查。
+
+**前端**（`QueryTracesPage`）
+- `useChunkRefs`：**一条 trace 只发一次请求**（key = 去重排序后的 id 串）；
+  **失败静默降级成空 Map**（反查挂了只是文件名显示「未知来源」，不能把整页 trace 打崩）；
+  `cancelled` 守卫丢掉迟到响应。
+- 表格新增「文件」列（`file_path`，超长省略 + 原生 title），`chunk_id` 变可点链接。
+- 点开 → 右侧抽屉（把 `DataBrowserPage` 里那份 `DocumentDetailDrawer` **抽成公共组件**），
+  传 `highlightChunkId` → 命中那一块左边框高亮 + `scrollIntoView` 滚到它。
+- `RankDiffTable` 也接了（同一个 `refs` + `onSelect`），Rerank 前后那张表同样能看文件名 / 开抽屉。
+- 反查还没回来 / 挂了时，`docIdOfChunkId()` 从 `chunk_id` 本地解析 `doc_id` 兜底 —— 抽屉照样能开。
+
+### 代码位置（补丁）
+
+| 文件 | 改动 |
+|---|---|
+| `src/ingestion/storage/bm25_indexer.ts` | 新增 `listCollections()`（只认合法集合名的 `*.json`，目录不存在 → `[]`） |
+| `src/core/query_engine/sparse_retriever.ts` | 新增 `retrieveAll()` + `mergeRankedLists()`（RRF 名次合并）+ `sparse.skip`（`SparseSkipReason` 四档）；抽出 `scoreIndex` / `toResults` 给两条路共用 |
+| `src/core/query_engine/hybrid_search.ts` | `SparseRetrieverLike.retrieveAll`（必选）；`retrieveSparse` 无集合名时走 fan-out |
+| `src/core/query_engine/query_engine.ts` | 把 `retrieval.rrf_k` 传进 `SparseRetriever`（与 D4 同一把口径） |
+| `src/ingestion/document_manager.ts` | 新增 `resolveChunks()` + `parseChunkId()`（轻量反查，同一个 doc 只查一次） |
+| `src/dashboard/server/{routes,server,backend}.ts` | `GET /api/chunks/resolve`（400 / 去重 / 上限 200） |
+| `web/src/lib/trace.ts` | 新增纯函数 `sparseEmptyText()` / `docIdOfChunkId()`（都有单测） |
+| `web/src/components/DocumentDetailDrawer.tsx`（新） | 从 `DataBrowserPage` 抽出的公共抽屉 + `highlightChunkId` |
+| `web/src/components/RankDiffTable.tsx` | 可选 `fileOf` / `onSelect`（文件列 + 可点） |
+| `web/src/pages/QueryTracesPage.tsx` | `useChunkRefs` + 「文件」列 + 点 `chunk_id` 开抽屉 + 跨集合合并提示 |
+| `web/src/pages/DataBrowserPage.tsx` | 改用公共抽屉（删掉本地那份重复实现） |
+| `web/src/types.ts` / `web/src/api.ts` | `ChunkRef` + `api.resolveChunks` |
+
+测试：`bm25-indexer`（+3 listCollections）、`sparse-retriever`（+8 retrieveAll / +6 sparse.skip）、
+`hybrid-search`（改 1 条 + 新增 2 条）、`document-manager`（+5 resolveChunks）、
+`dashboard-server`（+4 路由）、`dashboard-web-lib`（+2 sparseEmptyText / +2 docIdOfChunkId）。
+
+### 面试题速览（补 2 题，详见 `docs/INTERVIEW_QA.md` 课 8 Q8/Q9）
+
+- 不指定集合时，为什么 Dense 有结果、Sparse 没有？跨集合为什么不能直接比 BM25 分数？
+- trace 里只有 `chunk_id`，页面怎么显示文件名？为什么不把文件路径写进 trace？
 

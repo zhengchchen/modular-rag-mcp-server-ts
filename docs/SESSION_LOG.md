@@ -818,4 +818,67 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 
 - 课 9 · Agent Client（DEV_SPEC 第 7 章）。
 
+## 2027-01-02 · 会话 17：课 8 补丁 —— Sparse 召回恒空 + chunk_id 只显示 id
+
+> 用户截图：Query 追踪页 `Sparse / BM25 召回（0）`，且三条快照只有 `chunk_id`。
+> 先问了一句「课 9 是干嘛的」（已在对话里讲完原理与切片计划），然后按 4 个切片修这两件事。
+
+### ① Sparse 召回一直是空的（真 bug）
+
+**证据**（`logs/traces.jsonl` 那条 query trace）：`meta.collection: null`，`stages` 里
+**根本没有 `sparse.*`**（不是跑了 0 命中，是**没跑**）。
+
+**根因 = 存储形态不对称**：dense 所有 chunk 在一张 LanceDB 表（集合名只是 metadata）→ 不传集合也查全表；
+sparse 是**每集合一个 JSON 文件**，`collection` 又是 MCP 的可选参数 → 不传就进
+`hybrid_search.retrieveSparse` 的 `return []` 分支。`data/db/bm25/` 里明明有 `corpus.json` / `golden.json`。
+
+**修法 A（真修）**
+| 改动 | 位置 |
+|---|---|
+| `listCollections()`：枚举 `bm25_dir` 的 `*.json`（`.tmp` 不算 / 无效名字忽略 / 目录不存在 → `[]`） | `src/ingestion/storage/bm25_indexer.ts` |
+| `retrieveAll()`：逐集合 `load+score` → **按名次 RRF 合并**（`mergeRankedLists`，k = `retrieval.rrf_k`）→ `getByIds` 取正文 | `src/core/query_engine/sparse_retriever.ts` |
+| 无 collection → 走 `retrieveAll`；`SparseRetrieverLike.retrieveAll` **必选** | `src/core/query_engine/hybrid_search.ts` |
+| `rrfK` 从 `settings.retrieval.rrf_k` 注入 | `src/core/query_engine/query_engine.ts` |
+
+**为什么按名次不按分数**：每个集合的 N / avgdl / df 各算各的 → BM25 分数**跨集合量纲不可比**。
+合并后的 score 是 RRF 分（≈0.01 量级），trace 里标 `merged_by: 'rrf-rank'`，页面加提示。
+
+**修法 B（空因可见）**：`sparse.skip` 段 + `reason`（`no_keywords` / `no_index` / `no_match` /
+`no_store_record`）+ 前端 `sparseEmptyText()` 分文案。**可观测性缺失把这个 bug 伪装成了正常现象。**
+
+### ② chunk_id → 文件名 + 点开看文档详情
+
+`GET /api/chunks/resolve?ids=…`（轻量，不取正文；去重；> 200 → 400）
+= `DocumentManager.resolveChunks`：`chunk_id` 第一段是 `doc_id` → 复用 `listHistoryByDocId`
+（同一个 doc 只查一次）；反查不到 → `file_path: null`（**不编造**）。
+
+前端：`useChunkRefs`（一条 trace 一次请求 / 失败静默降级 / `cancelled` 守卫）→ 表格加「文件」列、
+`chunk_id` 可点 → 抽屉（`DocumentDetailDrawer` 从 `DataBrowserPage` **抽成公共组件**，带
+`highlightChunkId` 高亮 + 滚动）；`RankDiffTable` 也接了；反查没回来时 `docIdOfChunkId()` 本地兜底。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `pnpm test` | **80 files（74 passed / 6 skipped）/ 1038 tests（1029 passed / 9 skipped）**（+28 条） |
+| `pnpm typecheck` / `typecheck:web` | 0 错 |
+| `pnpm web:build` | 成功（1.1 MB） |
+| 真机 `GET /api/chunks/resolve?ids=<2 个真实 id>` | `file_path`: `docs/lessons/lesson-07.md` / `lesson-05.md`，`collection: local` |
+| 真机 缺 ids / 不存在的 doc | 400 / `file_path: null` |
+| 真机 `pnpm query "混合检索怎么融合"`（**不传 --collection**，本地档，`--no-rerank`） | 退出码 0；trace 里 `sparse.load.collections=['local']`、`sparse.score.merged_by='rrf-rank'` + 10 条快照、`sparse.fetch id_count=20` → **稀疏路真的跑了** |
+
+### 提交
+
+| commit | 内容 |
+|---|---|
+| `1cc8c1a` | fix: 稀疏路在不指定集合时 fan-out 全部集合（BM25 listCollections + 名次合并） |
+| `a04cf64` | feat: trace 记录稀疏路跳过原因（sparse.skip）+ 前端空态分原因显示 |
+| `c4f5b64` | feat: GET /api/chunks/resolve（chunk_id → 文件名的轻量反查） |
+| `c54789e` | feat: Query 追踪页显示文件名 + 点 chunk_id 看文档详情抽屉 |
+| 本次 | docs: lesson-08 补丁章节 + AGENTS 7 条 ADR + INTERVIEW_QA Q9/Q10 + 本日志 + README |
+
+### 下一步
+
+- 课 9 · Agent Client（DEV_SPEC 第 7 章）：文本 ReAct 协议（不改 `BaseLLM` 契约）+ Fake LLM 可测。
+
 

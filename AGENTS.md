@@ -189,6 +189,13 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | `llm` 段新增**可选** `think: boolean`（目前只有 ollama 后端用）：写进 `/api/chat` **顶层**（不是 `options`），**没配就不发这个键** | qwen3/deepseek-r1 默认先思考：实测 qwen3:32b 同一问题开思考 **25s**（思考吃满 `num_predict`、正文截断）→ `think:false` **2s**。本链路四个 LLM 调用点（精炼/元数据/精排 JSON/LLM-judge）要「快 + 能解析」；不配就发的等价物是「改所有非思考模型的行为」，不能那么干 |
 | 2027-01-02 | 本地档 `config/settings.ollama.yaml` 的 LLM 换成 **`qwen3:32b` + `think: false`**（原来写的 `qwen2.5:7b` 已不在 `ollama list` 里） | 模型没了 → 任何 LLM 调用都是 `model not found`；32B 在这台机器上 `tg ≈ 15 t/s`（`llama-server print_timing`），所以精炼（要吐整段正文）慢、生成短 JSON 的元数据/精排可接受 |
 | 2027-01-02 | 本地档 `chunk_refiner.use_llm` / `metadata_enricher.use_llm` **保持 false**，只在注释里写清「开了以后每个 chunk 一次 chat + 实测耗时」 | 32B 上精炼一块要十几到几十秒，100 chunk 的语料就是一个小时级任务；默认必须快，慢是显式选择 |
+| 2027-01-02 | **无 collection 时稀疏路不再跳过**：`BM25Indexer.listCollections()`（索引目录才是事实来源）+ `SparseRetriever.retrieveAll()` fan-out + `HybridSearch.retrieveSparse` 改走它 | 用户报「Sparse 召回一直 0」：dense 查一张表（全集合）、sparse 每集合一个 JSON 文件，而 MCP 的 `collection` 是可选参数 → 不传就永远只有语义路。`data/db/bm25/` 里明明有 `corpus.json`/`golden.json` 却一个都没读 |
+| 2027-01-02 | **跨集合的稀疏候选按名次合并**（`mergeRankedLists`，RRF `k = retrieval.rrf_k`），**不按分数混排**；trace 的 `sparse.score.data` 记 `merged_by: 'rrf-rank'` + `collection_count` + `hit_collections` | 每个集合的 N / avgdl / df 各算各的 → BM25 分数**跨集合量纲不可比**；合并后是 RRF 分（≈0.01 量级），必须标出来，否则页面会拿它跟 dense 分数比大小 |
+| 2027-01-02 | `SparseRetrieverLike.retrieveAll` 设为**必选**接口方法（不是可选）；`tests/integration/hybrid-search.test.ts` 那条「没有 collection → 跳过稀疏路」改成「走 retrieveAll」 | 可选方法 = 替身忘记实现时静默退化，这次 bug 会换个地方重演；旧测试钉的是**被改掉的旧契约**，要跟着改并写进 ADR |
+| 2027-01-02 | 稀疏路空的时候补一段 0ms 的 `sparse.skip` 段（`reason`：`no_keywords` / `no_index` / `no_match` / `no_store_record`），前端 `sparseEmptyText()` 按 reason 给文案；**有命中不写这一段** | 原来页面只有一句「这一路没有召回（或没有排名快照）」→ 分不清没索引 / 没关键词 / 没命中，**可观测性缺失把真 bug 伪装成了正常现象** |
+| 2027-01-02 | **不把 `file_path` 写进 trace**：新增轻量批量反查 `GET /api/chunks/resolve?ids=…`（`DocumentManager.resolveChunks`：`chunk_id` 第一段 = `doc_id` → 复用 `listHistoryByDocId`），只回 `{chunk_id, doc_id, file_path, collection, chunk_index}` | trace 快照只有 `chunk_id + score` 是课 8 契约（jsonl append-only，10 条×4 段×几十字节会让文件涨 3~5 倍）；也不能拿 `/api/documents/:docId` 当文件名接口（它会拉整篇 chunk 正文 + 图片，20 行表格变几十次重查询） |
+| 2027-01-02 | 前端 `useChunkRefs`：key = **去重排序后的 id 串**（一条 trace 只发一次请求）+ 失败静默降级成空 Map + `cancelled` 守卫；反查没回来时 `docIdOfChunkId()` 本地解析兜底 | 反查挂了只该让文件名显示「未知来源」，不能把整个 trace 页打崩；点 `chunk_id` 开抽屉不该依赖反查是否成功 |
+| 2027-01-02 | `DocumentDetailDrawer` 从 `DataBrowserPage` 抽成**公共组件**（`web/src/components/`），加可选 `highlightChunkId`（高亮 + `scrollIntoView`） | 两个页面都要「点一条 → 右侧看文档详情」，留两份实现必然漂移（恰好是课 8 之前一直没抽的那处重复） |
 
 ## 7. 环境注意
 
