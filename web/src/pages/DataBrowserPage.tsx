@@ -11,20 +11,18 @@ import {
   Alert,
   Button,
   Card,
-  Descriptions,
-  Drawer,
   Empty,
   Input,
   Select,
   Space,
   Table,
   Tag,
-  Typography,
 } from 'antd';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { api } from '../api';
+import { DocumentDetailDrawer } from '../components/DocumentDetailDrawer';
 import type { CollectionStats, DocumentDetail, DocumentInfo } from '../types';
 
 export function DataBrowserPage(): ReactElement {
@@ -146,71 +144,8 @@ export function DataBrowserPage(): ReactElement {
         )}
       </Card>
 
+      {/* 抽屉是公共组件（Query 追踪页也用同一份），这里不传 highlightChunkId */}
       <DocumentDetailDrawer detail={detail} onClose={() => setDetail(null)} />
     </>
-  );
-}
-
-/** 详情抽屉（拆出来让表格那段 JSX 不至于太长） */
-function DocumentDetailDrawer({
-  detail,
-  onClose,
-}: {
-  readonly detail: DocumentDetail | null;
-  readonly onClose: () => void;
-}): ReactElement {
-  return (
-    <Drawer
-      width={760}
-      open={detail !== null}
-      onClose={onClose}
-      title={detail?.info.file_path ?? ''}
-    >
-      {detail === null ? null : (
-        <>
-          <Descriptions size="small" column={2} bordered>
-            <Descriptions.Item label="doc_id">{detail.info.doc_id}</Descriptions.Item>
-            <Descriptions.Item label="集合">{detail.info.collection}</Descriptions.Item>
-            <Descriptions.Item label="chunk 数">{detail.chunks.length}</Descriptions.Item>
-            <Descriptions.Item label="图片数">{detail.images.length}</Descriptions.Item>
-          </Descriptions>
-
-          <Typography.Title level={5} className="section-card">
-            Chunk 明细
-          </Typography.Title>
-          {detail.chunks.length === 0 ? (
-            <Empty description="没有可显示的 chunk（BM25 名册里没有它）" />
-          ) : (
-            detail.chunks.map((chunk, index) => (
-              <Card
-                key={chunk.chunk_id}
-                size="small"
-                className="section-card"
-                title={`#${index + 1} · ${chunk.chunk_id}`}
-              >
-                <Typography.Paragraph ellipsis={{ rows: 6, expandable: true, symbol: '展开' }}>
-                  {chunk.text}
-                </Typography.Paragraph>
-                <pre className="meta-json">{JSON.stringify(chunk.metadata, null, 2)}</pre>
-              </Card>
-            ))
-          )}
-
-          {detail.images.length === 0 ? null : (
-            <>
-              <Typography.Title level={5} className="section-card">
-                关联图片
-              </Typography.Title>
-              {detail.images.map((image) => (
-                <div key={image.image_id} className="meta-json">
-                  {image.image_id} → {image.file_path}
-                  {image.page_num === null ? '' : `（第 ${image.page_num + 1} 页）`}
-                </div>
-              ))}
-            </>
-          )}
-        </>
-      )}
-    </Drawer>
   );
 }

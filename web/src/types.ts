@@ -97,6 +97,18 @@ export interface DocumentDetail {
   readonly images: readonly ImageRow[];
 }
 
+/**
+ * 课 8 补丁 · `GET /api/chunks/resolve` 的返回（`chunk_id` → 来源文件的**轻量**反查）。
+ * `file_path: null` = 反查不到（历史被删 / 老数据）→ 页面显示「未知来源」，不编名字。
+ */
+export interface ChunkRef {
+  readonly chunk_id: string;
+  readonly doc_id: string;
+  readonly file_path: string | null;
+  readonly collection: string | null;
+  readonly chunk_index: number | null;
+}
+
 export interface DeleteResult {
   readonly doc_id: string;
   readonly collection: string;

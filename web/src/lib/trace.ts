@@ -143,6 +143,17 @@ export function traceTitleOf(trace: {
 }
 
 /**
+ * `chunk_id` → `doc_id`（课 3 C4 契约：`{doc_id}_{index:04d}_{hash8}`，doc_id 是 16 位 hex）。
+ *
+ * 什么时候用得上：`GET /api/chunks/resolve` 挂了 / 还没回来时，点 chunk_id 仍要能打开文档详情 ——
+ * 兜底靠这个纯函数本地解析。不合契约 → `null`（调用方给可读提示，不拿整串去当 doc_id 查）。
+ */
+export function docIdOfChunkId(chunkId: string): string | null {
+  const docId = chunkId.split('_')[0] ?? '';
+  return /^[0-9a-f]{16}$/.test(docId) ? docId : null;
+}
+
+/**
  * Sparse 卡片空态文案：按 trace 里 `sparse.skip` 段的 `reason` 区分。
  *
  * 为什么不再用一句话打发：原来只有「这一路没有召回（或没有排名快照）」，

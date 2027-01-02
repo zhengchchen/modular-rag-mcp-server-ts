@@ -8,6 +8,7 @@
  *  3. 所有方法都带类型（`types.ts`），页面对字段名写错会被 tsc 抓到。
  */
 import type {
+  ChunkRef,
   CollectionStats,
   DeleteResult,
   DocumentDetail,
@@ -80,6 +81,14 @@ export const api = {
       withQuery(`/api/documents/${encodeURIComponent(docId)}`, { collection }),
       { method: 'DELETE' },
     ),
+
+  /**
+   * 课 8 补丁 · `chunk_id` → 文件名（**轻量**反查，不取正文）。
+   * trace 的排名快照里只有 `chunk_id` + `score`，页面要显示文件名只能靠这个接口。
+   * 调用方负责去重（后端也会去重，但少传点字节总是好的）。
+   */
+  resolveChunks: async (ids: readonly string[]): Promise<ChunkRef[]> =>
+    await request<ChunkRef[]>(withQuery('/api/chunks/resolve', { ids: ids.join(',') })),
 
   traces: async (query: { type?: string; limit?: number; q?: string }): Promise<TraceListResult> =>
     await request<TraceListResult>(withQuery('/api/traces', query)),

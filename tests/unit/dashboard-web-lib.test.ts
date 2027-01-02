@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  docIdOfChunkId,
   formatDuration,
   rankDiff,
   sparseEmptyText,
@@ -150,5 +151,19 @@ describe('课 8 补丁 · 前端 · sparseEmptyText（稀疏路空态不再一�
     expect(sparseEmptyText(undefined)).toContain('没有召回');
     expect(sparseEmptyText('something-new')).toContain('没有召回');
     expect(sparseEmptyText(undefined)).not.toContain('undefined');
+  });
+});
+
+describe('课 8 补丁 · 前端 · docIdOfChunkId（反查挂了也能开详情）', () => {
+  it('从 chunk_id 头 16 位 hex 取 doc_id', () => {
+    expect(docIdOfChunkId('aaaa1111bbbb2222_0000_deadbeef')).toBe('aaaa1111bbbb2222');
+    expect(docIdOfChunkId('0bbb1f4bec865856_0010_3cb85c9e')).toBe('0bbb1f4bec865856');
+  });
+
+  it('不合契约（长度不对 / 不是 hex / 空串）→ null，不拿整串去当 doc_id 查', () => {
+    expect(docIdOfChunkId('c1')).toBeNull();
+    expect(docIdOfChunkId('')).toBeNull();
+    expect(docIdOfChunkId('ZZZZ1111bbbb2222_0000_deadbeef')).toBeNull();
+    expect(docIdOfChunkId('aaaa1111bbbb222_0000_deadbeef')).toBeNull(); // 15 位
   });
 });

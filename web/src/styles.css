@@ -118,3 +118,9 @@
   color: #595959;
   font-variant-numeric: tabular-nums;
 }
+
+/* 详情抽屉里「本次命中的那一块」（Query 追踪页点 chunk_id 打开时用） */
+.chunk-highlight {
+  border-color: #1677ff;
+  box-shadow: 0 0 0 2px rgb(22 119 255 / 15%);
+}
