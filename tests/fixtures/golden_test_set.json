@@ -1,0 +1,18 @@
+{
+  "test_cases": [
+    {
+      "query": "如何配置 Azure OpenAI？",
+      "expected_chunk_ids": ["docA_0000_aaaaaaaa", "docA_0001_bbbbbbbb"],
+      "expected_sources": ["config_guide.pdf"]
+    },
+    {
+      "query": "BM25 的 k1 和 b 分别控制什么？",
+      "expected_sources": ["lesson-04.md"],
+      "expected_keywords": ["k1", "b"]
+    },
+    {
+      "query": "摄取失败后能不能重试？",
+      "expected_chunk_ids": ["docB_0002_cccccccc"]
+    }
+  ]
+}
