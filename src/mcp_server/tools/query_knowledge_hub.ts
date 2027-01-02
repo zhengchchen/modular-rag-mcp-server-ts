@@ -21,6 +21,8 @@ import { z } from 'zod';
 import { createQueryEngine, type QueryEngineLike } from '@/core/query_engine/query_engine';
 import { createLazyProvider } from '@/core/lazy';
 import { loadSettings } from '@/core/settings';
+import { createTraceCollector, type TraceCollector } from '@/core/trace/trace_collector';
+import { TraceContext } from '@/core/trace/trace_context';
 import {
   JSON_RPC_ERROR_CODES,
   ProtocolError,
@@ -50,7 +52,9 @@ export type { QueryKnowledgeHubData };
 export interface QueryKnowledgeHubDeps {
   /** 取查询引擎（默认：`createLazyEngineProvider` 懒加载 + 缓存） */
   readonly getEngine?: () => Promise<QueryEngineLike>;
-  /** 配置路径（只有用默认 getEngine 时才有意义） */
+  /** 课 6：取 trace 落盘器（默认懒加载：按 `settingsPath` 的 `observability` 造） */
+  readonly getCollector?: () => Promise<TraceCollector>;
+  /** 配置路径（只有用默认 getEngine / getCollector 时才有意义） */
   readonly settingsPath?: string;
 }
 
@@ -60,10 +64,19 @@ function defaultEngineProvider(settingsPath: string): () => Promise<QueryEngineL
   return createLazyProvider(async () => await createQueryEngine(loadSettings(settingsPath)));
 }
 
+/** 默认 collector provider：同样懒加载（`tools/list` 不该碰磁盘） */
+function defaultCollectorProvider(settingsPath: string): () => Promise<TraceCollector> {
+  return createLazyProvider(async () =>
+    createTraceCollector(loadSettings(settingsPath).observability),
+  );
+}
+
 export function createQueryKnowledgeHubTool(
   deps: QueryKnowledgeHubDeps = {},
 ): ToolDefinition<typeof QueryKnowledgeHubInputSchema> {
-  const getEngine = deps.getEngine ?? defaultEngineProvider(deps.settingsPath ?? 'config/settings.yaml');
+  const settingsPath = deps.settingsPath ?? 'config/settings.yaml';
+  const getEngine = deps.getEngine ?? defaultEngineProvider(settingsPath);
+  const getCollector = deps.getCollector ?? defaultCollectorProvider(settingsPath);
 
   return {
     name: 'query_knowledge_hub',
@@ -71,17 +84,25 @@ export function createQueryKnowledgeHubTool(
       '在知识库中执行混合检索（Dense 向量 + BM25 稀疏 + RRF 融合，可选 Rerank），返回带引用标注的 Markdown 片段。',
     inputSchema: QueryKnowledgeHubInputSchema,
     handler: async (args) => {
+      // 课 6：每次调用一条 trace —— 响应里回 `trace_id`，耗时细节落 logs/traces.jsonl
+      const trace = new TraceContext({ traceType: 'query' });
+      let collector: TraceCollector | undefined;
+
       try {
         const engine = await getEngine();
+        // collector 建不起来不算检索失败（旁路）：下面 collect 时会跳过
+        collector = await getCollector().catch(() => undefined);
         const filters = args.collection === undefined ? undefined : { collection: args.collection };
 
         // 候选数用 retrieval.fusion_top_k（不传 topK → 由 HybridSearch 从配置读）
-        const candidates = await engine.hybridSearch.search(args.query, undefined, filters);
-        const outcome = await engine.coreReranker.rerank(
-          args.query,
-          candidates,
-          args.top_k === undefined ? {} : { topK: args.top_k },
-        );
+        const candidates = await engine.hybridSearch.search(args.query, undefined, filters, trace);
+        const outcome = await engine.coreReranker.rerank(args.query, candidates, {
+          ...(args.top_k === undefined ? {} : { topK: args.top_k }),
+          trace,
+        });
+
+        trace.finish();
+        await collector?.collect(trace);
 
         return buildQueryResponse({
           query: args.query,
@@ -95,8 +116,12 @@ export function createQueryKnowledgeHubTool(
               ? {}
               : { fallback_reason: outcome.fallback_reason }),
           },
+          trace_id: trace.traceId,
         });
       } catch (error) {
+        // 失败也留痕（此时 trace 最值钱）：落盘后再抛协议错误
+        trace.finish();
+        await collector?.collect(trace);
         // 业务失败 → -32603（不让堆栈/内部细节泄给 Client）
         throw new ProtocolError(
           JSON_RPC_ERROR_CODES.INTERNAL_ERROR,

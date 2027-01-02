@@ -33,6 +33,8 @@ export interface BuildResponseInput {
   /** 限定检索的集合（只影响无命中时的提示文案） */
   readonly collection?: string;
   readonly rerank?: RerankSummary;
+  /** 课 6：这次检索的 trace id（凭它去 `logs/traces.jsonl` 回查耗时瀑布图） */
+  readonly trace_id?: string;
 }
 
 /** `structuredContent` 的契约（spec 3.2.5） */
@@ -42,6 +44,11 @@ export interface QueryKnowledgeHubData {
   citations: Citation[];
   query: string;
   status: 'ok' | 'no_results';
+  /**
+   * 课 6：trace id。**只进 structuredContent，不进 Markdown** ——
+   * 正文是给模型/人读的，ID 是给程序排障用的。
+   */
+  trace_id?: string;
 }
 
 /** 生成人类可读的 Markdown（`[n]` 编号与 `citations[].id` 同号） */
@@ -76,6 +83,7 @@ export function buildQueryResponse(input: BuildResponseInput): ToolResult {
     citations: [...input.citations],
     query: input.query,
     status: input.results.length === 0 ? 'no_results' : 'ok',
+    ...(input.trace_id === undefined ? {} : { trace_id: input.trace_id }),
   };
 
   return {

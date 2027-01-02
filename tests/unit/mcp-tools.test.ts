@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { QueryEngineLike } from '@/core/query_engine/query_engine';
 import { createLazyProvider } from '@/core/lazy';
+import { createTraceCollector } from '@/core/trace/trace_collector';
+import type { TraceDict } from '@/core/trace/trace_context';
 import type { RetrievalResult } from '@/core/types';
 import type { CollectionStatsRow } from '@/libs/loader/file_integrity';
 import { JSON_RPC_ERROR_CODES, ProtocolHandler } from '@/mcp_server/protocol_handler';
@@ -337,5 +339,127 @@ describe('E5 · get_document_summary（真数据源：摄取历史 + chunk metad
     await expect(createHandler().callTool('get_document_summary', {})).rejects.toMatchObject({
       code: JSON_RPC_ERROR_CODES.INVALID_PARAMS,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 课 6 · MCP 响应带 trace_id（「线上答错了」要能凭一个 id 回查 jsonl）
+// ---------------------------------------------------------------------------
+
+describe('课 6 · query_knowledge_hub 的 trace_id', () => {
+  const RESULTS: RetrievalResult[] = [
+    { chunk_id: 'c1', score: 0.9, text: '正文', metadata: { source_path: 'docs/guide.md' } },
+  ];
+
+  /** 只实现 search/rerank 的替身（可让它抛错） */
+  const engine = (error?: Error): QueryEngineLike => ({
+    hybridSearch: {
+      search: async () => {
+        if (error !== undefined) {
+          throw error;
+        }
+        return [...RESULTS];
+      },
+    },
+    coreReranker: {
+      rerank: async (_query, candidates) => ({
+        results: [...candidates],
+        fallback: false,
+        backend: 'none',
+      }),
+    },
+  });
+
+  /** 内存 collector：记录收到的 trace（不碰磁盘） */
+  function collector() {
+    const records: TraceDict[] = [];
+    return {
+      records,
+      create: async () =>
+        createTraceCollector(
+          { trace_enabled: true, trace_file: 'never-used' },
+          { sink: { write: (record) => void records.push(record) } },
+        ),
+    };
+  }
+
+  it('structuredContent 带 trace_id，且该 id 就是落盘那条 trace 的 id', async () => {
+    const sink = collector();
+    const tool = createQueryKnowledgeHubTool({
+      getEngine: async () => engine(),
+      getCollector: sink.create,
+    });
+
+    const result = await tool.handler({ query: '怎么做混合检索' });
+
+    const traceId = result.structuredContent?.['trace_id'];
+    expect(typeof traceId).toBe('string');
+    expect((traceId as string).length).toBeGreaterThan(8);
+    expect(sink.records).toHaveLength(1);
+    expect(sink.records[0]?.trace_id).toBe(traceId);
+    expect(sink.records[0]?.trace_type).toBe('query');
+    expect(sink.records[0]?.finished_at).not.toBeNull();
+  });
+
+  it('trace 真的透传给了 search / rerank（同一实例：fake 记的段能落进同一条 trace）', async () => {
+    const sink = collector();
+    const seen: string[] = [];
+    const tool = createQueryKnowledgeHubTool({
+      getEngine: async () => ({
+        hybridSearch: {
+          search: async (_query, _topK, _filters, trace) => {
+            seen.push(trace?.traceId ?? 'none');
+            await trace?.measure('fake.search', () => 1);
+            return [...RESULTS];
+          },
+        },
+        coreReranker: {
+          rerank: async (_query, candidates, options) => {
+            seen.push(options?.trace?.traceId ?? 'none');
+            await options?.trace?.measure('fake.rerank', () => 1);
+            return { results: [...candidates], fallback: false, backend: 'none' };
+          },
+        },
+      }),
+      getCollector: sink.create,
+    });
+
+    const result = await tool.handler({ query: 'q' });
+
+    const traceId = result.structuredContent?.['trace_id'];
+    expect(seen).toEqual([traceId, traceId]); // 两个组件拿到的是同一条 trace
+    expect(sink.records[0]?.stages.map((stage) => stage.stage)).toEqual([
+      'fake.search',
+      'fake.rerank',
+    ]);
+  });
+
+  it('检索失败也落一条 trace（失败留痕），且仍走 -32603', async () => {
+    const sink = collector();
+    const tool = createQueryKnowledgeHubTool({
+      getEngine: async () => engine(new Error('向量库打不开')),
+      getCollector: sink.create,
+    });
+
+    await expect(tool.handler({ query: 'q' })).rejects.toMatchObject({
+      code: JSON_RPC_ERROR_CODES.INTERNAL_ERROR,
+      message: expect.stringContaining('检索失败：向量库打不开'),
+    });
+    expect(sink.records).toHaveLength(1);
+  });
+
+  it('collector 自己炸了不影响返回（旁路原则：trace 不能把检索搞挂）', async () => {
+    const tool = createQueryKnowledgeHubTool({
+      getEngine: async () => engine(),
+      getCollector: async () => {
+        throw new Error('collector 建不起来');
+      },
+    });
+
+    const result = await tool.handler({ query: 'q' });
+
+    expect(result.structuredContent?.['status']).toBe('ok');
+    // trace_id 与「有没有落盘」无关：id 照给（排障时至少能说「这次请求的 id 是 xxx」）
+    expect(typeof result.structuredContent?.['trace_id']).toBe('string');
   });
 });
