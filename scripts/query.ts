@@ -22,6 +22,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { TraceContext } from '@/core/trace/trace_context';
+import { createTraceCollector, type TraceCollector } from '@/core/trace/trace_collector';
 import { createQueryEngine, type QueryEngine } from '@/core/query_engine/query_engine';
 import { loadSettings, type Settings } from '@/core/settings';
 import type { RetrievalResult } from '@/core/types';
@@ -58,6 +59,8 @@ export interface ParsedQueryArgs {
 export interface QueryCliDeps {
   /** 造查询链路（e2e 注入 Fake；默认按 settings 造真的） */
   readonly createEngine?: (settings: Settings) => Promise<QueryEngine>;
+  /** 课 6：trace 落盘器（e2e 注入内存 sink；默认按 settings.observability 造文件 sink） */
+  readonly collector?: TraceCollector;
   readonly write?: (line: string) => void;
   readonly writeError?: (line: string) => void;
 }
@@ -188,7 +191,10 @@ export async function runQueryCli(
   const topK =
     args.topK ?? (args.rerank ? settings.rerank.top_k : settings.retrieval.fusion_top_k);
   const filters = args.collection === undefined ? undefined : { collection: args.collection };
-  const trace = args.verbose ? new TraceContext({ traceType: 'query' }) : undefined;
+  // 课 6：trace **始终**创建 —— 落盘与否由 `observability.trace_enabled` 决定；
+  // `--verbose` 只是「顺手把这一条打到 stderr」，不再决定要不要有 trace。
+  const trace = new TraceContext({ traceType: 'query' });
+  const collector = deps.collector ?? createTraceCollector(settings.observability);
 
   const startedAt = Date.now();
   let results: RetrievalResult[];
@@ -209,7 +215,7 @@ export async function runQueryCli(
     if (args.rerank) {
       const outcome = await engine.coreReranker.rerank(args.query, candidates, {
         topK,
-        ...(trace === undefined ? {} : { trace }),
+        trace,
       });
       results = outcome.results;
       fallback = outcome.fallback;
@@ -218,6 +224,9 @@ export async function runQueryCli(
       results = candidates.slice(0, topK);
     }
   } catch (error) {
+    // 失败也留痕：trace 里记着卡在哪一段（collect 自己吞异常，不会掩盖真正的错）
+    trace.finish();
+    await collector.collect(trace);
     writeError(`检索失败：${reasonOf(error)}`);
     return 1;
   }
@@ -240,9 +249,12 @@ export async function runQueryCli(
     }),
   );
 
-  if (trace !== undefined) {
-    trace.finish();
+  trace.finish();
+  await collector.collect(trace); // 落盘（`trace_enabled: false` 时是 no-op）
+  if (args.verbose) {
+    writeError(JSON.stringify({ trace_id: trace.traceId }));
     writeError(JSON.stringify(trace.toDict()));
+    writeError(JSON.stringify({ trace_summary: trace.summarize() }));
   }
 
   if (results.length === 0) {

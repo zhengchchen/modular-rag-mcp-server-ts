@@ -12,7 +12,7 @@
  * 入口本身能不能被 tsx 拉起 → 最后一个 `--help` 子进程用例（不联网）覆盖。
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -55,6 +55,8 @@ const DOCS = [
 
 interface Harness {
   settingsPath: string;
+  /** 课 6：trace 落盘位置（指到 tmpdir，不污染仓库 logs/） */
+  traceFile: string;
   createEngine: (settings: Settings) => Promise<QueryEngine>;
 }
 
@@ -74,10 +76,11 @@ async function harness(): Promise<Harness> {
   await new BM25Indexer({ bm25Dir }).build('docs', encoder.encode(docsChunks));
 
   const base = loadSettings(join(REPO_ROOT, 'config/settings.yaml'), { withLocal: false });
+  const traceFile = join(dir, 'logs', 'traces.jsonl');
   const settings = validateSettings(
     mergeConfig(base, {
       ingestion: { paths: { bm25_dir: bm25Dir } },
-      observability: { log_level: 'ERROR' },
+      observability: { log_level: 'ERROR', trace_file: traceFile },
     }),
   );
   const settingsPath = join(dir, 'settings.yaml');
@@ -89,6 +92,7 @@ async function harness(): Promise<Harness> {
 
   return {
     settingsPath,
+    traceFile,
     createEngine: async (loaded) =>
       await createQueryEngine(loaded, {
         embedding,
@@ -290,4 +294,74 @@ describe('课 4 · D7 查询 CLI（真链路 + Fake embedding/内存向量库）
     expect(child.stdout).toContain('--no-rerank');
   });
 });
+
+// ---------------------------------------------------------------------------
+// 课 6 · Query trace 落盘（`--verbose` 不再是「要不要有 trace」的开关）
+// ---------------------------------------------------------------------------
+
+/** 读 traces.jsonl → 解析每行 */
+interface TraceRow {
+  trace_id?: string;
+  trace_type?: string;
+  total_elapsed_ms?: number | null;
+  stages?: Array<{ stage: string; parent_span_id: string | null }>;
+}
+
+function readTraces(file: string): TraceRow[] {
+  return readFileSync(file, 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line) as TraceRow);
+}
+
+describe('课 6 · D7 Query trace 落盘', () => {
+  it('不加 --verbose 也会落一行 trace：trace_type=query，含 F3 三段 + rerank.rank', async () => {
+    const h = await harness();
+
+    const result = await run(['--query', '向量 召回', '--collection', 'docs'], h);
+
+    expect(result.code).toBe(0);
+    expect(existsSync(h.traceFile)).toBe(true);
+    const traces = readTraces(h.traceFile);
+    expect(traces).toHaveLength(1);
+    expect(traces[0]?.trace_type).toBe('query');
+    expect(traces[0]?.stages?.map((stage) => stage.stage)).toEqual(
+      expect.arrayContaining(['query_processing', 'hybrid.recall', 'fusion', 'rerank.rank']),
+    );
+    expect(typeof traces[0]?.total_elapsed_ms).toBe('number');
+  });
+
+  it('--verbose：stderr 里额外给 trace_id 与阶段耗时小结（哪一段最慢）', async () => {
+    const h = await harness();
+
+    const result = await run(['--query', '向量 召回', '--collection', 'docs', '--verbose'], h);
+    const stderr = result.err.join('\n');
+
+    expect(stderr).toContain('trace_summary');
+    const summaryLine = result.err.find((line) => line.includes('trace_summary'));
+    const summary = JSON.parse(summaryLine ?? '{}') as {
+      trace_summary?: Array<{ stage: string; total_ms: number }>;
+    };
+    expect(Array.isArray(summary.trace_summary)).toBe(true);
+    expect(summary.trace_summary?.length).toBeGreaterThan(0);
+  });
+
+  it('检索失败也落一行（失败留痕：卡在哪一段有据可查）', async () => {
+    const h = await harness();
+    const out: string[] = [];
+    const err: string[] = [];
+
+    const code = await runQueryCli(['--query', 'x', '--settings', h.settingsPath], {
+      createEngine: async () => {
+        throw new Error('向量库打不开');
+      },
+      write: (line) => out.push(line),
+      writeError: (line) => err.push(line),
+    });
+
+    expect(code).toBe(1);
+    expect(readTraces(h.traceFile)).toHaveLength(1);
+  });
+});
+
 
