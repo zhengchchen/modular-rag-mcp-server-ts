@@ -1,0 +1,115 @@
+/* 课 8 · 只有这几个类是「我们自己画的」（其余全是 Ant Design 的） */
+
+.app-layout {
+  min-height: 100vh;
+}
+
+.app-sider {
+  border-right: 1px solid #f0f0f0;
+}
+
+.app-brand {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px 12px;
+  line-height: 1.4;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  background: #fff;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.app-title {
+  margin: 0 !important;
+}
+
+.app-content {
+  padding: 16px 24px 32px;
+  background: #f5f5f5;
+}
+
+.section-card {
+  margin-top: 16px;
+}
+
+.component-model {
+  overflow: hidden;
+  margin-bottom: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #8c8c8c;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-json {
+  max-height: 260px;
+  padding: 8px;
+  overflow: auto;
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #fafafa;
+  border-radius: 4px;
+}
+
+/* ── 瀑布图（左：阶段名；中：时间条；右：耗时） ─────────────────────────── */
+.waterfall {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.waterfall-row {
+  display: grid;
+  grid-template-columns: 220px 1fr 90px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.waterfall-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waterfall-track {
+  position: relative;
+  height: 14px;
+  background: repeating-linear-gradient(
+    90deg,
+    #fafafa,
+    #fafafa 24px,
+    #f0f0f0 24px,
+    #f0f0f0 25px
+  );
+  border-radius: 2px;
+}
+
+.waterfall-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #1677ff;
+  border-radius: 2px;
+}
+
+.waterfall-bar-error {
+  background: #ff4d4f;
+}
+
+.waterfall-error {
+  color: #cf1322;
+}
+
+.waterfall-duration {
+  text-align: right;
+  color: #595959;
+  font-variant-numeric: tabular-nums;
+}

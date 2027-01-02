@@ -1,0 +1,156 @@
+/**
+ * 页面 3 · Ingestion 管理（DEV_SPEC 3.4.5 / G4）
+ *
+ * 两件事：**触发摄取并看进度**（`on_progress` → 进度条）、**删除已摄入文档**（跨 4 存储协调删除）。
+ *
+ * 与 spec 的差异（写进 lesson 的已知上限）：spec 用 Streamlit 的 `st.file_uploader` 传文件，
+ * 这里只填**服务器本地路径** —— 浏览器上传要 multipart 解析，v1 不做（服务跑在本机，填路径最省事）。
+ */
+import { Alert, App, AutoComplete, Button, Card, Form, Input, Popconfirm, Progress, Space, Table, Tag } from 'antd';
+import type { ReactElement } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+
+import { api } from '../api';
+import { progressPercent, useJob } from '../lib/useJob';
+import type { CollectionStats, DeleteResult, DocumentInfo } from '../types';
+
+export function IngestionManagerPage(): ReactElement {
+  const { message } = App.useApp();
+  const { job, error: jobError, start } = useJob();
+  const [collections, setCollections] = useState<CollectionStats[]>([]);
+  const [documents, setDocuments] = useState<DocumentInfo[]>([]);
+  const [path, setPath] = useState('docs/lessons');
+  const [collection, setCollection] = useState('docs');
+  const [force, setForce] = useState(false);
+  const [lastDelete, setLastDelete] = useState<DeleteResult | null>(null);
+
+  const reload = useCallback(async () => {
+    const [stats, docs] = await Promise.all([api.collections(), api.documents()]);
+    setCollections(stats);
+    setDocuments(docs);
+  }, []);
+
+  useEffect(() => {
+    void reload().catch(() => undefined);
+  }, [reload]);
+
+  // 摄取成功 → 自动刷新列表（不然摄完页面还是旧的）
+  useEffect(() => {
+    if (job?.status === 'succeeded') {
+      void reload().catch(() => undefined);
+      void message.success('摄取完成');
+    }
+  }, [job?.status, job?.id, reload, message]);
+
+  return (
+    <>
+      <Card size="small" title="触发摄取" className="section-card">
+        <Form
+          layout="inline"
+          onFinish={() => {
+            void start(() => api.startIngest({ path, collection, force }));
+          }}
+        >
+          <Form.Item label="文件 / 目录路径">
+            <Input value={path} onChange={(event) => setPath(event.target.value)} style={{ width: 300 }} />
+          </Form.Item>
+          <Form.Item label="目标集合">
+            <AutoComplete
+              style={{ width: 180 }}
+              value={collection}
+              onChange={setCollection}
+              options={collections.map((item) => ({ value: item.collection }))}
+              placeholder="选已有或输入新集合"
+            />
+          </Form.Item>
+          <Form.Item>
+            <Button type="primary" htmlType="submit" loading={job?.status === 'running'}>
+              开始摄取{force ? '（强制）' : ''}
+            </Button>
+          </Form.Item>
+          <Form.Item>
+            <Button onClick={() => setForce((previous) => !previous)}>{force ? '强制重跑：开' : '强制重跑：关'}</Button>
+          </Form.Item>
+        </Form>
+
+        {job === null ? null : <JobProgress job={job} />}
+        {jobError === null ? null : <Alert type="error" showIcon message="任务失败" description={jobError} />}
+      </Card>
+
+      {lastDelete === null ? null : (
+        <Alert
+          className="section-card"
+          type={lastDelete.complete ? 'success' : 'warning'}
+          showIcon
+          message={
+            lastDelete.complete
+              ? `已删除：向量 ${lastDelete.vector_deleted} / BM25 ${lastDelete.bm25_removed} / 图片 ${lastDelete.images_deleted} / 历史 ${lastDelete.history_removed}`
+              : '部分删除成功（其余失败，再点一次删除即可重试）'
+          }
+          description={lastDelete.errors.join('；')}
+        />
+      )}
+
+      <Card size="small" title="已摄入文档（可删除）" className="section-card">
+        <Table<DocumentInfo>
+          size="small"
+          rowKey={(row) => `${row.collection}:${row.doc_id}`}
+          dataSource={documents}
+          pagination={{ pageSize: 10 }}
+          columns={[
+            { title: '文件', dataIndex: 'file_path', ellipsis: true },
+            { title: '集合', dataIndex: 'collection', width: 130 },
+            { title: 'chunk', dataIndex: 'chunk_count', width: 80 },
+            {
+              title: '操作',
+              width: 100,
+              render: (_: unknown, row) => (
+                <Popconfirm
+                  title="确认删除该文档？"
+                  description="会同时删向量库 / BM25 / 图片索引 / 摄取历史，不可撤销"
+                  onConfirm={() => {
+                    api
+                      .deleteDocument(row.doc_id, row.collection)
+                      .then(async (result) => {
+                        setLastDelete(result);
+                        await reload();
+                      })
+                      .catch((caught: Error) => void message.error(caught.message));
+                  }}
+                >
+                  <Button danger type="link" size="small">
+                    删除
+                  </Button>
+                </Popconfirm>
+              ),
+            },
+          ]}
+        />
+      </Card>
+    </>
+  );
+}
+
+/** 进度条 + 最后一个事件（`on_progress` 的当前阶段/步数） */
+function JobProgress({ job }: { readonly job: NonNullable<ReturnType<typeof useJob>['job']> }): ReactElement {
+  const last = job.progress.at(-1);
+  return (
+    <div className="section-card">
+      <Progress
+        percent={progressPercent(job)}
+        status={job.status === 'failed' ? 'exception' : job.status === 'succeeded' ? 'success' : 'active'}
+      />
+      <Space wrap size="small">
+        <Tag color={job.status === 'failed' ? 'red' : job.status === 'succeeded' ? 'green' : 'blue'}>
+          {job.status}
+        </Tag>
+        {last === undefined ? null : (
+          <span>
+            {last.stage} {last.current}/{last.total}
+          </span>
+        )}
+        {job.error === undefined ? null : <span>{job.error}</span>}
+      </Space>
+    </div>
+  );
+}
