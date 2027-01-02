@@ -301,3 +301,32 @@ describe('课 7 切片 6 · 评估 CLI', () => {
     expect(result.stdout).toContain('用法：pnpm evaluate');
   });
 });
+
+/** 两条样本各命中自己的那份文件（rank 1）→ 三个指标都满分 */
+const perfectResults = (query: string): RetrievalResult[] =>
+  query.includes('BM25') ? [hit('b1', 'b.md')] : [hit('a1', 'a.md')];
+
+describe('课 8 · Evaluation trace 的 meta（评估面板的历史趋势靠它画）', () => {
+  it('meta 里有指标与判定：metrics 是「指标名 → 值」，verdict 带 passed', async () => {
+    const h = harness(perfectResults);
+
+    await run(['--collection', 'docs'], h);
+
+    const [trace] = h.traces;
+    expect(trace?.trace_type).toBe('evaluation');
+    const metrics = trace?.meta?.['metrics'] as Record<string, number>;
+    expect(Object.keys(metrics).sort()).toEqual(['hit_rate', 'mrr', 'ndcg']);
+    expect(metrics['hit_rate']).toBe(1);
+    expect(trace?.meta?.['collection']).toBe('docs');
+    expect(trace?.meta?.['case_count']).toBe(2);
+    expect((trace?.meta?.['verdict'] as { passed: boolean }).passed).toBe(true);
+  });
+
+  it('--no-gate 时 verdict 为 null（不编一个「通过」出来）', async () => {
+    const h = harness(perfectResults);
+
+    await run(['--collection', 'docs', '--no-gate'], h);
+
+    expect(h.traces[0]?.meta?.['verdict']).toBeNull();
+  });
+});

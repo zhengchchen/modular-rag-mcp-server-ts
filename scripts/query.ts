@@ -193,7 +193,16 @@ export async function runQueryCli(
   const filters = args.collection === undefined ? undefined : { collection: args.collection };
   // 课 6：trace **始终**创建 —— 落盘与否由 `observability.trace_enabled` 决定；
   // `--verbose` 只是「顺手把这一条打到 stderr」，不再决定要不要有 trace。
-  const trace = new TraceContext({ traceType: 'query' });
+  // 课 8：meta 记下「这次问的是什么」—— Dashboard 的 Query 追踪列表页直接读它。
+  const trace = new TraceContext({
+    traceType: 'query',
+    meta: {
+      query: args.query,
+      collection: args.collection ?? null,
+      top_k: topK,
+      rerank: args.rerank,
+    },
+  });
   const collector = deps.collector ?? createTraceCollector(settings.observability);
 
   const startedAt = Date.now();
@@ -249,6 +258,7 @@ export async function runQueryCli(
     }),
   );
 
+  trace.setMeta({ rerank_backend: args.rerank ? backend : 'skipped', fallback, hits: results.length });
   trace.finish();
   await collector.collect(trace); // 落盘（`trace_enabled: false` 时是 no-op）
   if (args.verbose) {

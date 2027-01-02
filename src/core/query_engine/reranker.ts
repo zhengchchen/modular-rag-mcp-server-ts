@@ -19,6 +19,7 @@
  *  - 后端返回**不认识的候选 id** → 当异常处理并回退（后端与候选集不同源，结果不可信）；
  *  - 空候选集 → 直接 `[]`，**一次后端调用都不发**（LLM 一分钱都不该花）。
  */
+import { rankSnapshot } from '@/core/trace/rank_snapshot';
 import type { TraceContext } from '@/core/trace/trace_context';
 import { parseRetrievalResult, type RetrievalResult } from '@/core/types';
 import { LibsError } from '@/libs/errors';
@@ -127,10 +128,16 @@ export class CoreReranker {
     if (trace === undefined) {
       return await run();
     }
-    return await trace.measure('rerank.rank', run, {
+    return await trace.measure('rerank.rank', run, (results) => ({
       backend: this.reranker.backend,
       candidates: candidates.length,
-    });
+      // 课 8：**精排前后各一份排名快照** —— 「Rerank 到底改了谁的排名」是页面上最想看的
+      // 一栏；回退时 builder 不会被调用（课 6 契约：不留半截数据），页面用 fusion.top 当 before。
+      before: rankSnapshot(candidates),
+      after: rankSnapshot(
+        results.map((result) => ({ chunk_id: result.candidate.id, score: result.score })),
+      ),
+    }));
   }
 }
 

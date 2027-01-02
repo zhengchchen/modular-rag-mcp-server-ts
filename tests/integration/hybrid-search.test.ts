@@ -422,4 +422,68 @@ describe('课 6 · F3 Query 链路打点', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// 课 8 · 排名快照（Dashboard「Query 追踪」页要画 Dense vs Sparse 对比 / Rerank 前后）
+// ---------------------------------------------------------------------------
+
+/** 快照段的形状断言：非空、每项只有 chunk_id + score、长度 ≤ 10 */
+function expectSnapshot(value: unknown): Array<{ chunk_id: string; score: number }> {
+  expect(Array.isArray(value)).toBe(true);
+  const items = value as Array<Record<string, unknown>>;
+  expect(items.length).toBeGreaterThan(0);
+  expect(items.length).toBeLessThanOrEqual(10);
+  for (const item of items) {
+    expect(Object.keys(item).sort()).toEqual(['chunk_id', 'score']);
+    expect(typeof item['chunk_id']).toBe('string');
+    expect(typeof item['score']).toBe('number');
+  }
+  return items as Array<{ chunk_id: string; score: number }>;
+}
+
+describe('课 8 · Query trace 的排名快照（画图数据）', () => {
+  it('dense.query 段带 top 快照（顺序 = dense 排名）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('向量 召回', 5, { collection: 'docs' }, trace);
+
+    const stage = trace.toDict().stages.find((s) => s.stage === 'dense.query');
+    const top = expectSnapshot(stage?.data?.['top']);
+    // dense 的排序由 one-hot 向量定死：d1(1.0) 在 o1(0.994) 之前
+    expect(top[0]?.chunk_id).toBe('d1');
+  });
+
+  it('sparse.score 段带 top 快照（顺序 = BM25 排名）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('bm25 关键词', 5, { collection: 'docs' }, trace);
+
+    const stage = trace.toDict().stages.find((s) => s.stage === 'sparse.score');
+    const top = expectSnapshot(stage?.data?.['top']);
+    expect(top[0]?.chunk_id).toBe('d2');
+  });
+
+  it('fusion 段带 top 快照（顺序 = 融合后、过滤后的最终顺序）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    const results = await h.hybrid.search('向量 召回', 5, { collection: 'docs' }, trace);
+
+    const stage = trace.toDict().stages.find((s) => s.stage === 'fusion');
+    const top = expectSnapshot(stage?.data?.['top']);
+    expect(top.map((item) => item.chunk_id)).toEqual(results.map((result) => result.chunk_id));
+  });
+
+  it('快照不把正文抄进 trace（一行 trace 不能因为加了 top 就涨成几百 KB）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('向量 召回', 5, { collection: 'docs' }, trace);
+
+    const json = JSON.stringify(trace.toDict());
+    expect(json).not.toContain('擅长');
+  });
+});
+
 

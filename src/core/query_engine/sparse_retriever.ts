@@ -19,6 +19,7 @@
  * D5 HybridSearch 的策略（谁有备选方案，谁负责 catch）。
  */
 import { DEFAULT_BM25_B, DEFAULT_BM25_K1, bm25Score } from '@/core/query_engine/bm25_scorer';
+import { rankSnapshot } from '@/core/trace/rank_snapshot';
 import type { TraceContext } from '@/core/trace/trace_context';
 import { parseRetrievalResult, type RetrievalResult } from '@/core/types';
 import type { Bm25Index, BM25Indexer } from '@/ingestion/storage/bm25_indexer';
@@ -166,10 +167,12 @@ export class SparseRetriever {
     if (trace === undefined) {
       return await run();
     }
-    return await trace.measure('sparse.score', run, {
+    return await trace.measure('sparse.score', run, (scored) => ({
       keyword_count: keywords.length,
       doc_count: index.stats.doc_count,
-    });
+      // 课 8：BM25 的排名快照（含分数 —— 与 dense 侧同一把口径，页面才能并排比）
+      top: rankSnapshot(scored),
+    }));
   }
 
   private async fetchRecords(

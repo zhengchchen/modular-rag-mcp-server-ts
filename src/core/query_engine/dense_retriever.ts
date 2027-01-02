@@ -18,6 +18,7 @@
  *  - **不截断语义**：`topK` 只是「问库要多少条」，上层要各自取 `dense_top_k` 是配置的事。
  */
 import type { TraceContext } from '@/core/trace/trace_context';
+import { rankSnapshot } from '@/core/trace/rank_snapshot';
 import { parseRetrievalResult, type RetrievalResult } from '@/core/types';
 import type { BaseEmbedding } from '@/libs/embedding/base_embedding';
 import { LibsError } from '@/libs/errors';
@@ -87,9 +88,11 @@ export class DenseRetriever {
     if (trace === undefined) {
       return await run();
     }
-    return await trace.measure('dense.query', run, {
+    return await trace.measure('dense.query', run, (hits) => ({
       top_k: topK,
       collection: this.vectorStore.collectionName,
-    });
+      // 课 8：排名快照（Dashboard「Dense vs Sparse 对比」要顺序 + 分数，光有计数画不出来）
+      top: rankSnapshot(hits.map((hit) => ({ chunk_id: hit.record.id, score: hit.score }))),
+    }));
   }
 }

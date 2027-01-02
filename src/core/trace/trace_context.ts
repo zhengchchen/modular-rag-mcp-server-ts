@@ -51,6 +51,17 @@ export interface TraceDict {
   finished_at: string | null;
   /** 端到端总耗时；**没 finish 就是 null**（不编造一个「到此刻为止」的假总数） */
   total_elapsed_ms: number | null;
+  /**
+   * 这条 trace 的「是什么」（课 8 新增，**可选**）：
+   *  - query：`{ query, collection, top_k, rerank_backend }`
+   *  - ingestion：`{ file_path, collection }`
+   *  - evaluation：`{ collection, test_set, case_count, metrics, verdict }`
+   *
+   * 为什么需要它：Dashboard 的两个列表页要显示「是哪次问句 / 哪个文件」，
+   * 而 stage data 里只有计数（`id_count` / `filtered`）—— 靠翻 stage 反推太脆。
+   * 为什么不填就**没有这个键**：课 6 那批 trace 的 JSON 形状保持不变（老断言全部安全）。
+   */
+  meta?: Record<string, unknown>;
   stages: TraceStage[];
 }
 
@@ -67,6 +78,8 @@ export interface TraceContextOptions {
   traceType?: TraceType;
   /** 只在测试里显式给；生产一律 uuid */
   traceId?: string;
+  /** 课 8 · 「这条 trace 是什么」（query 文本 / 文件路径 / 评估指标） */
+  meta?: Record<string, unknown>;
 }
 
 export interface RecordStageOptions {
@@ -101,12 +114,25 @@ export class TraceContext {
   private readonly spanStorage = new AsyncLocalStorage<ActiveSpan>();
   private finishedAtMs: number | null = null;
   private spanSeq = 0;
+  /** 课 8 · undefined = 没设过（`toDict()` 里连键都没有，老 trace 形状不变） */
+  private metaRecord: Record<string, unknown> | undefined;
 
   constructor(options: TraceContextOptions = {}) {
     this.traceId = options.traceId ?? randomUUID();
     this.traceType = options.traceType ?? 'ingestion';
     this.createdAtMs = Date.now();
     this.createdAt = new Date(this.createdAtMs).toISOString();
+    if (options.meta !== undefined) {
+      this.metaRecord = { ...options.meta };
+    }
+  }
+
+  /**
+   * 课 8 · 补/改 meta（**浅合并**）。
+   * 允许在跑完之后调用 —— 评估的指标、命中数这类值跑完才知道（同 `measure` 的「结果驱动 data」）。
+   */
+  setMeta(patch: Record<string, unknown>): void {
+    this.metaRecord = { ...this.metaRecord, ...patch };
   }
 
   /** 记录一个阶段（耗时由调用方测好传进来；不传记 0） */
@@ -225,6 +251,7 @@ export class TraceContext {
       finished_at: this.finishedAtMs === null ? null : new Date(this.finishedAtMs).toISOString(),
       total_elapsed_ms:
         this.finishedAtMs === null ? null : Math.max(0, this.finishedAtMs - this.createdAtMs),
+      ...(this.metaRecord === undefined ? {} : { meta: { ...this.metaRecord } }),
       stages: this.stageRecords.map((record) => ({
         ...record,
         ...(record.data !== undefined ? { data: { ...record.data } } : {}),

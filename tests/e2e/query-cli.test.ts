@@ -304,6 +304,7 @@ interface TraceRow {
   trace_id?: string;
   trace_type?: string;
   total_elapsed_ms?: number | null;
+  meta?: Record<string, unknown>;
   stages?: Array<{ stage: string; parent_span_id: string | null }>;
 }
 
@@ -361,6 +362,38 @@ describe('课 6 · D7 Query trace 落盘', () => {
 
     expect(code).toBe(1);
     expect(readTraces(h.traceFile)).toHaveLength(1);
+  });
+});
+
+describe('课 8 · Query trace 的 meta（Dashboard 列表页的「这次问的是什么」）', () => {
+  it('落盘的那一行带 meta：query / collection / top_k / rerank_backend / hits', async () => {
+    const h = await harness();
+
+    const result = await run(['--query', '向量 召回', '--collection', 'docs'], h);
+
+    expect(result.code).toBe(0);
+    const [row] = readTraces(h.traceFile);
+    expect(row?.meta?.['query']).toBe('向量 召回');
+    expect(row?.meta?.['collection']).toBe('docs');
+    expect(row?.meta?.['top_k']).toBe(5); // settings.rerank.top_k
+    expect(row?.meta?.['rerank']).toBe(true);
+    expect(typeof row?.meta?.['rerank_backend']).toBe('string');
+    expect(typeof row?.meta?.['hits']).toBe('number');
+  });
+
+  it('失败的那一行也有 meta（失败留痕要能看出是哪次问句炸的）', async () => {
+    const h = await harness();
+
+    await runQueryCli(['--query', '向量 召回', '--settings', h.settingsPath], {
+      createEngine: async () => {
+        throw new Error('向量库打不开');
+      },
+      write: () => undefined,
+      writeError: () => undefined,
+    });
+
+    const [row] = readTraces(h.traceFile);
+    expect(row?.meta?.['query']).toBe('向量 召回');
   });
 });
 

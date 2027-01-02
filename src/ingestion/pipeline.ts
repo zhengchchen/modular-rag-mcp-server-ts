@@ -217,7 +217,11 @@ export class IngestionPipeline {
     const filePath = input.path;
     const onProgress = options.onProgress;
     const startedAt = Date.now();
-    const trace = new TraceContext({ traceType: 'ingestion' });
+    // 课 8：meta 让「Ingestion 追踪」列表页不必翻 stage 就能显示「哪个文件 / 哪个集合」
+    const trace = new TraceContext({
+      traceType: 'ingestion',
+      meta: { file_path: filePath, collection },
+    });
     this.logger.info('ingestion 开始', {
       file_path: filePath,
       collection,

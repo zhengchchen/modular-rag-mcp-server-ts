@@ -230,4 +230,38 @@ describe('课 4 · D6 CoreReranker', () => {
     expect(section?.data?.['backend']).toBe('scoring');
     expect(section?.data?.['candidates']).toBe(3);
   });
+
+  it('课 8 · trace：before / after 排名快照（「Rerank 到底改了谁的排名」有据可查）', async () => {
+    const trace = new TraceContext({ traceType: 'query' });
+    const reranker = new CoreReranker({ reranker: new ScoringReranker([0.2, 0.5, 0.9]), topK: 3 });
+
+    const outcome = await reranker.rerank('问题', fused(), { trace });
+    const section = trace.toDict().stages.find((stage) => stage.stage === 'rerank.rank');
+
+    // before = 融合顺序（a,b,c）；after = 精排后（分数高的 c 排第一）
+    const round6 = (value: number): number => Number(value.toFixed(6));
+    expect(section?.data?.['before']).toEqual([
+      { chunk_id: 'a', score: round6(2 / 61) },
+      { chunk_id: 'b', score: round6(1 / 62) },
+      { chunk_id: 'c', score: round6(1 / 63) },
+    ]);
+    expect(section?.data?.['after']).toEqual([
+      { chunk_id: 'c', score: 0.9 },
+      { chunk_id: 'b', score: 0.5 },
+      { chunk_id: 'a', score: 0.2 },
+    ]);
+    expect(outcome.results.map((result) => result.chunk_id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('课 8 · 回退时不留 after（没精排就没排名；builder 抛错不调 → 整段 data 都没有，同课 6 契约）', async () => {
+    const trace = new TraceContext({ traceType: 'query' });
+    const reranker = new CoreReranker({ reranker: new ThrowingReranker(), topK: 3 });
+
+    const outcome = await reranker.rerank('问题', fused(), { trace });
+    const section = trace.toDict().stages.find((stage) => stage.stage === 'rerank.rank');
+
+    expect(outcome.fallback).toBe(true);
+    expect(section?.data).toBeUndefined(); // 不留半截假数据（页面用 fusion.top 当 before）
+    expect(section?.error).toContain('rate limited');
+  });
 });

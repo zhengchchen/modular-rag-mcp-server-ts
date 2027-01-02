@@ -23,6 +23,7 @@
  */
 import { rrfFuse, type RrfFusionOptions } from '@/core/query_engine/fusion';
 import type { ProcessedQuery, QueryProcessor } from '@/core/query_engine/query_processor';
+import { rankSnapshot } from '@/core/trace/rank_snapshot';
 import type { StageDataBuilder, TraceContext } from '@/core/trace/trace_context';
 import type { RetrievalResult } from '@/core/types';
 import { LibsError } from '@/libs/errors';
@@ -147,7 +148,13 @@ export class HybridSearch {
           },
         };
       },
-      (result) => ({ method: 'rrf', k: this.retrieval.rrf_k, ...result.counts }),
+      (result) => ({
+        method: 'rrf',
+        k: this.retrieval.rrf_k,
+        ...result.counts,
+        // 课 8：融合后的排名快照 = 「最终顺序」（页面拿它当 Rerank 之前的 before）
+        top: rankSnapshot(result.sliced),
+      }),
     );
 
     return fusionResult.sliced;

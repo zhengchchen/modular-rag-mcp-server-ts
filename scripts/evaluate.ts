@@ -164,6 +164,20 @@ async function buildEvaluators(settings: Settings): Promise<BaseEvaluator[]> {
   return await createEvaluators(settings.evaluation, llm === undefined ? {} : { llm });
 }
 
+/**
+ * 课 8 · 指标摊平成「指标名 → 值」（写进 trace 的 meta，Dashboard 历史趋势直接读）。
+ * 多个后端有同名指标时**取第一份**（与 `evaluateThresholds` 的口径一致）；值取 4 位小数（同 stdout 报告）。
+ */
+export function metricSummary(run: EvalRunResult): Record<string, number> {
+  const summary: Record<string, number> = {};
+  for (const report of run.reports) {
+    for (const metric of report.metrics) {
+      summary[metric.metric] ??= Number(metric.value.toFixed(4));
+    }
+  }
+  return summary;
+}
+
 /** stdout 那一行 JSON：指标 + 阈值判定 + 逐样本明细 */
 export function reportLine(
   run: EvalRunResult,
@@ -273,7 +287,15 @@ export async function runEvaluateCli(
     return 2;
   }
 
-  const trace = new TraceContext({ traceType: 'evaluation' });
+  const trace = new TraceContext({
+    traceType: 'evaluation',
+    meta: {
+      collection: args.collection ?? null,
+      test_set: args.testSetPath,
+      use_rerank: args.rerank,
+      top_k: args.topK ?? null,
+    },
+  });
   const collector = deps.collector ?? createTraceCollector(settings.observability);
 
   try {
@@ -293,6 +315,15 @@ export async function runEvaluateCli(
     const verdict = args.gate
       ? evaluateThresholds(run.reports, settings.evaluation.thresholds)
       : undefined;
+
+    // 课 8：指标与判定也写进 trace —— 「评估面板」的历史趋势就是按 trace_type=evaluation 画的
+    // （光有耗时没有分数，那条 trend 就画不出来）。
+    trace.setMeta({
+      case_count: run.caseCount,
+      backends: run.reports.map((report) => report.backend),
+      metrics: metricSummary(run),
+      verdict: verdict === undefined ? null : { passed: verdict.passed, failures: verdict.failures.map((check) => check.metric) },
+    });
 
     trace.finish();
     await collector.collect(trace);

@@ -85,7 +85,16 @@ export function createQueryKnowledgeHubTool(
     inputSchema: QueryKnowledgeHubInputSchema,
     handler: async (args) => {
       // 课 6：每次调用一条 trace —— 响应里回 `trace_id`，耗时细节落 logs/traces.jsonl
-      const trace = new TraceContext({ traceType: 'query' });
+      // 课 8：meta 记下「哪个工具、问的是什么、限哪个集合」（Dashboard 列表页要用）
+      const trace = new TraceContext({
+        traceType: 'query',
+        meta: {
+          source: 'mcp:query_knowledge_hub',
+          query: args.query,
+          collection: args.collection ?? null,
+          top_k: args.top_k ?? null,
+        },
+      });
       let collector: TraceCollector | undefined;
 
       try {
@@ -101,6 +110,11 @@ export function createQueryKnowledgeHubTool(
           trace,
         });
 
+        trace.setMeta({
+          rerank_backend: outcome.backend,
+          fallback: outcome.fallback,
+          hits: outcome.results.length,
+        });
         trace.finish();
         await collector?.collect(trace);
 

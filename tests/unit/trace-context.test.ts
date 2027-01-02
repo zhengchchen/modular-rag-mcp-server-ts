@@ -332,3 +332,42 @@ describe('课 6 F1 · measure 的 data 可以「算完再填」', () => {
   });
 });
 
+describe('课 8 · TraceContext 的 meta（TraceService 列表页要的标识信息）', () => {
+  it('构造时传 meta → toDict().meta 原样带出', () => {
+    const trace = new TraceContext({
+      traceType: 'query',
+      meta: { query: '混合检索怎么融合两路', collection: 'docs' },
+    });
+
+    expect(trace.toDict().meta).toEqual({ query: '混合检索怎么融合两路', collection: 'docs' });
+  });
+
+  it('setMeta 是浅合并（多次调用不互相覆盖），且可以在跑完后补', async () => {
+    const trace = new TraceContext({ traceType: 'evaluation', meta: { collection: 'golden' } });
+    await trace.measure('eval.retrieve', () => 1);
+    trace.setMeta({ case_count: 13 });
+    trace.setMeta({ metrics: { hit_rate: 1 } });
+
+    expect(trace.toDict().meta).toEqual({
+      collection: 'golden',
+      case_count: 13,
+      metrics: { hit_rate: 1 },
+    });
+  });
+
+  it('**没传 meta 就没有这个键**（老 trace 的 JSON 形状不变，课 6 的断言全部安全）', () => {
+    const dict = new TraceContext().toDict();
+
+    expect('meta' in dict).toBe(false);
+  });
+
+  it('toDict 里的 meta 是副本：改返回值不影响 trace 自身', () => {
+    const trace = new TraceContext({ meta: { collection: 'docs' } });
+
+    const dict = trace.toDict();
+    (dict.meta as Record<string, unknown>)['collection'] = '被改了';
+
+    expect(trace.toDict().meta).toEqual({ collection: 'docs' });
+  });
+});
+
