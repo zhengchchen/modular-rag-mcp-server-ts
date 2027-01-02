@@ -196,6 +196,7 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | **不把 `file_path` 写进 trace**：新增轻量批量反查 `GET /api/chunks/resolve?ids=…`（`DocumentManager.resolveChunks`：`chunk_id` 第一段 = `doc_id` → 复用 `listHistoryByDocId`），只回 `{chunk_id, doc_id, file_path, collection, chunk_index}` | trace 快照只有 `chunk_id + score` 是课 8 契约（jsonl append-only，10 条×4 段×几十字节会让文件涨 3~5 倍）；也不能拿 `/api/documents/:docId` 当文件名接口（它会拉整篇 chunk 正文 + 图片，20 行表格变几十次重查询） |
 | 2027-01-02 | 前端 `useChunkRefs`：key = **去重排序后的 id 串**（一条 trace 只发一次请求）+ 失败静默降级成空 Map + `cancelled` 守卫；反查没回来时 `docIdOfChunkId()` 本地解析兜底 | 反查挂了只该让文件名显示「未知来源」，不能把整个 trace 页打崩；点 `chunk_id` 开抽屉不该依赖反查是否成功 |
 | 2027-01-02 | `DocumentDetailDrawer` 从 `DataBrowserPage` 抽成**公共组件**（`web/src/components/`），加可选 `highlightChunkId`（高亮 + `scrollIntoView`） | 两个页面都要「点一条 → 右侧看文档详情」，留两份实现必然漂移（恰好是课 8 之前一直没抽的那处重复） |
+| 2027-01-02 | **复习 / 面试资料全部改为 TS 口径**（`.claude/skills/project-review/references/question_bank.md` 71 题 + `interview-prep` 三件套 + `resume-writer` 亮点清单）；Python 版只作「原设计 → 我们换成了什么」的对比出现 | 这些 skill 是从原 Python 仓库搬来的，答案要点全是 MarkItDown / Chroma / pickle / Ragas / Streamlit / pytest —— 「项目做完了开始复习」时会直接把面试口径讲错。**题号 / 题量 / 难度分布刻意不动**，好让 `review_progress.md`（已做完 1-01）继续有效；另外修正两处旧数字：方向 3 题池实为 **65 道**（原写 55）、预置参考答案实为 **14 段**（原写 12） |
 
 ## 7. 环境注意
 

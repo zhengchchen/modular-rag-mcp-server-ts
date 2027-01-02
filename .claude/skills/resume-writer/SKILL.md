@@ -150,7 +150,7 @@ description: "基于 Modular RAG MCP Server 项目生成定制化简历项目经
 2. 根据反馈调整侧重、措辞、篇幅
 3. **主动提供面试追问预测**（3-5 条），例如：
    - "BM25 和 Dense 检索的权重怎么调的？RRF 的 k 参数选多少？"
-   - "为什么选 Chroma 不选 Qdrant？什么场景下会切换？"
+   - "为什么选 LanceDB 不选 Chroma / Qdrant？什么场景下会切换？"
    - "Rerank 失败时怎么回退？回退后准确率下降多少？"
    - "你的 Ingestion Pipeline 如何保证幂等性？"
    - "MCP 协议相比直接 REST API 有什么优势？"

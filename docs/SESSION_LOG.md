@@ -881,4 +881,48 @@ sparse 是**每集合一个 JSON 文件**，`collection` 又是 MCP 的可选参
 
 - 课 9 · Agent Client（DEV_SPEC 第 7 章）：文本 ReAct 协议（不改 `BaseLLM` 契约）+ Fake LLM 可测。
 
+## 2027-01-02 · 会话 18：复习 / 面试题库全部改为 TypeScript 版
+
+> 用户说「项目做完了，开始复习」→ 进入 `project-review` 时发现**题库还是原 Python 版的答案要点**
+> （MarkItDown / Chroma / pickle / Ragas / Streamlit / pytest / conftest.py / `src/libs/embedding/base.py`），
+> 与现在的仓库完全对不上 → 用户要求「题库和面试都需要修改成 TypeScript 版本的，不要再管之前的 python 版本了」。
+
+### 改了什么（5 个文件 + 1 个进度备注）
+
+| 文件 | 改动 |
+|---|---|
+| `.claude/skills/project-review/references/question_bank.md` | **9 章 71 题的「参考答案要点」全部改写为 TS 口径**（题号 / 题量 / 难度分布不变）；加「TS 代码位置」进要点；开头说明事实来源 |
+| `.claude/skills/project-review/SKILL.md` | 修进度文件路径（`.github/...` → 实际 `.claude/skills/project-review/review_progress.md`）；教学原则加「本仓库是 TS 版，一律用 TS 类名/文件名」 |
+| `.claude/skills/interview-prep/references/project_knowledge.md` | **9 个模块全改**（Hybrid Search / Reranker / Ingestion / 可插拔 / MCP / DocumentManager / 可观测性+Dashboard / 评估 / 工程化）+ 露馅表按 TS 重写 + 新增「加分信号」 |
+| `.claude/skills/interview-prep/references/question_bank.md` | 三方向题池里 Python 味题面全部重写（追问池 / 简历 P2·P3 / 方向 3 的 C·E·F·G 组）；修正方向 3 实为 **65 道**（原写 55，与实际行数不符） |
+| `.claude/skills/interview-prep/references/report_template.md` | **14 段预置参考答案全部 TS 化**（原写「12 道」已改 14） |
+| `.claude/skills/resume-writer/references/project_highlights.md` | 10 大亮点的技术栈改正（Streamlit→React+antd、Chroma→LanceDB、Ragas→自研、1198 测试→1038 用例、`pip install`→`pnpm install`）；Agent 亮点标注「课 9 尚未实现，别写成已完成」 |
+| `.claude/skills/resume-writer/SKILL.md` · `interview-prep/SKILL.md` | 追问示例的 Chroma → LanceDB；interview-prep 加「知识库口径 = TS 版」段落 |
+| `.claude/skills/project-review/review_progress.md` | 加一行备注：题库已 TS 化、进度继续有效（1-01 良好） |
+
+### 口径对照（写进题库的统一词表）
+
+| 原 Python | 现在统一写 |
+|---|---|
+| MarkItDown | `unpdf` + 自写启发式 Markdown 化（`src/libs/loader/pdf_loader.ts`） |
+| Chroma | `@lancedb/lancedb`（表名 = collection、`metadata_json` 列、`mergeInsert` 幂等、**维度不一致静默 pad `null` 要自己拦**） |
+| pickle 倒排 | `{bm25_dir}/{collection}.json` 单文件 + tmp+rename 原子写 |
+| 第三方 sqlite / pytest 依赖 | **`node:sqlite`**（Node 24 内置，WAL） |
+| Ragas | 自研 `CustomEvaluator`（hit_rate / mrr / **ndcg**）+ `LlmJudgeEvaluator`（context_precision） |
+| Streamlit 六页面 | `node:http` 12 条正则路由 + `JobRegistry`（起任务+轮询）+ React 19 / Ant Design 6 |
+| `unittest.mock.patch` | 注入 `FetchLike` 桩 / Fake 注册表 / 契约夹具 + `RUN_*_TESTS` 门控 |
+| `on_progress(stage,current,total)` | `onProgress({stage,current,total})`，`emitProgress` 旁路不抛 |
+| `chunk_id = hash(source+section+content)` | `{doc_id}_{index:04d}_{hash8}`，`doc_id = sha256(file)[:16]` |
+
+### 统一写进题库的实测数字
+
+`pnpm test` **80 files / 1038 tests（1029 passed / 9 skipped）**；真语料 `golden` 13 条样本 →
+**hit_rate 1.0000 / mrr 0.9038 / ndcg 0.9010**（阈值 0.9 / 0.8 / 0.85）；查询 312ms（`dense.embed` ~290ms vs 本地 BM25 ~28ms）；
+cross-encoder 离线 112ms；本地 `qwen3:32b` 精排一次 47s、精炼 ~22s/chunk（`think:false` 25s → 2s）；Dashboard 12 路由、`web/dist` ~1.1MB。
+
+### 下一步
+
+- 继续复习：第 1 章 1-02 起（进度文件有效）。
+- 课 9 · Agent Client（DEV_SPEC 第 7 章）。
+
 
