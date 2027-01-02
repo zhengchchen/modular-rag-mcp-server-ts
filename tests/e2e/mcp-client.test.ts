@@ -57,7 +57,10 @@ function writeOfflineSettings(): string {
           image_db: join(dir, 'image.db'),
         },
       },
-      // observability 保持模板默认（INFO）：有一条用例要断言「mcp server started」在 stderr
+      // observability 保持模板默认（INFO）：有一条用例要断言「mcp server started」在 stderr；
+      // 但 **trace 落盘要指到 tmpdir**（课 6）：子进程 cwd 是仓库根，默认的 ./logs/traces.jsonl
+      // 会在仓库里建 logs/ 目录（跑一次 `pnpm test` 就多一个脏目录）。
+      observability: { trace_file: join(dir, 'logs', 'traces.jsonl') },
     }),
   );
   const path = join(dir, 'settings.yaml');

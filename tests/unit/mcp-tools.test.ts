@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { QueryEngineLike } from '@/core/query_engine/query_engine';
 import { createLazyProvider } from '@/core/lazy';
-import { createTraceCollector } from '@/core/trace/trace_collector';
+import { createTraceCollector, type TraceCollector } from '@/core/trace/trace_collector';
 import type { TraceDict } from '@/core/trace/trace_context';
 import type { RetrievalResult } from '@/core/types';
 import type { CollectionStatsRow } from '@/libs/loader/file_integrity';
@@ -27,6 +27,16 @@ import { registerBuiltinTools } from '@/mcp_server/tools/index';
 function createHandler(): ProtocolHandler {
   return registerBuiltinTools(new ProtocolHandler());
 }
+
+/**
+ * 课 6：不落盘的 collector（`enabled: false`）。
+ * 为什么单测要注入它：不注入就会用默认 provider 读**仓库** `config/settings.yaml`
+ * （`trace_enabled: true` / `./logs/traces.jsonl`）→ 跑测试会在仓库根建 `logs/` 脏目录。
+ */
+const noopCollector: TraceCollector = {
+  enabled: false,
+  collect: async () => false,
+};
 
 describe('E3 · 内置工具注册', () => {
   it('tools/list 恰好暴露 3 个工具', () => {
@@ -85,6 +95,8 @@ describe('E3 · query_knowledge_hub（真链路：注入 Fake 查询引擎）', 
           },
         },
       }),
+      // 课 6：不注入 collector 就会用默认 provider 读仓库配置 → 往 ./logs/traces.jsonl 写（脏目录）
+      getCollector: async () => noopCollector,
     });
     return { handler: tool.handler, searchCalls, rerankCalls };
   }

@@ -23,9 +23,9 @@
 
 | 项 | 值 |
 |---|---|
-| 最近提交 | `git log --oneline -1`（课 5 收口摘要见 `docs/SESSION_LOG.md` → 会话 9） |
-| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** → **课 4 ✅（检索链路 D1~D7：QueryProcessor / `RetrievalResult` + DenseRetriever / `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ SparseRetriever / `fusion`（RRF） / `hybrid_search`（并行 + 单路降级 + metadata 后置过滤）/ `CoreReranker`（fallback）/ `createQueryEngine` + `pnpm query` CLI）** → **课 5 ✅（MCP 工具收口 E3~E5：`query_knowledge_hub` 真链路 = `createQueryEngine` + `ResponseBuilder` + `CitationGenerator` / `list_collections`（sqlite 历史聚合）/ `get_document_summary`（`doc_id` → 历史 → BM25 chunk 名册 → chunk metadata），E6 多模态**明确不做**；真机/真库 e2e 全部门控）** |
-| 下一课 | 课 6 · **可观测性 Trace**（spec F1~F4：把 `src/core/trace/trace_context.ts` 的最小兼容层升级成 span 树 + 阶段耗时汇总 + 落日志，并让 MCP 响应带 trace id）。之后：课 7 评估（H）→ 课 8 Dashboard（G）→ 课 9 Agent Client |
+| 最近提交 | `git log --oneline -1`（课 6 收口摘要见 `docs/SESSION_LOG.md` → 会话 10） |
+| 已完成 | 课 0 ✅（工程骨架 + Settings + logger + main）→ 课 1 ✅（stdio MCP Server）→ 课 2 ✅（Libs 可插拔层 B1~B7）→ **课 3 ✅（Ingestion 管线 C1~C15：types + trace + tokenizer / sqlite + 完整性幂等 / loader（unpdf + 图片落盘）/ chunker / transform（去噪·元数据·图片描述）/ encoder（dense·sparse·分批）/ storage（BM25·VectorUpserter·ImageStorage）/ pipeline 编排 / `pnpm ingest` CLI）** → **课 4 ✅（检索链路 D1~D7：QueryProcessor / `RetrievalResult` + DenseRetriever / `bm25_scorer`（Lucene 恒正 IDF + k1/b）+ SparseRetriever / `fusion`（RRF） / `hybrid_search`（并行 + 单路降级 + metadata 后置过滤）/ `CoreReranker`（fallback）/ `createQueryEngine` + `pnpm query` CLI）** → **课 5 ✅（MCP 工具收口 E3~E5：`query_knowledge_hub` 真链路 = `createQueryEngine` + `ResponseBuilder` + `CitationGenerator` / `list_collections`（sqlite 历史聚合）/ `get_document_summary`（`doc_id` → 历史 → BM25 chunk 名册 → chunk metadata），E6 多模态**明确不做**；真机/真库 e2e 全部门控）** → **课 6 ✅（可观测性 Trace F1~F4：`TraceContext` 增强 = `elapsedMs` / `total_elapsed_ms` / `summarize()` / **`AsyncLocalStorage` 父子 span**（`span_id` / `parent_span_id` / `depth` / `started_ms`）+ `measure` 支持结果驱动 data；`observability/jsonl.ts` + `core/trace/trace_collector.ts`（旁路不抛 / 自动 `finish` / `WeakSet` 幂等）；F3 Query 补 `query_processing` / `hybrid.recall` / `fusion`；F4 pipeline 三出口 collect + 工厂按 settings 造 collector；`pnpm query` 始终建 trace + 落盘；MCP 响应带 `structuredContent.trace_id`；F5 `on_progress` 留给课 8）** |
+| 下一课 | 课 7 · **评估体系**（spec 阶段 H：`EvalRunner` + golden test set + 阈值门控 Hit@K ≥ 0.9 / MRR ≥ 0.8，复用课 2 的 `CustomEvaluator`）。之后：课 8 Dashboard（G，含 F5 `on_progress`）→ 课 9 Agent Client |
 | 进度唯一来源 | `LEARNING_PLAN.md` 第 7 节（本文件不重复维护状态） |
 
 ## 3. 技术约定
@@ -135,6 +135,18 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-01 | E5 枚举 chunk 用 `BM25Indexer.listChunkIds`（倒排 postings 当名册），**不给 `BaseVectorStore` 加「列 id」** | 改契约要同步 Fake + 契约测试 + LanceDB 实现；代价：没进 BM25 的 chunk 看不见（那时仍用历史信息返回，标题退回文件名） |
 | 2027-01-01 | 门控测试四档：`RUN_LLM_TESTS` / `RUN_EMBEDDING_TESTS` / `RUN_MCP_QUERY_TESTS`（真机检索）/ `RUN_MCP_CORPUS_TESTS`（真 `data/` 库） | 默认 `pnpm test` 必须秒过、离线、不花钱；真机与真库各自单独跑 |
 | 2027-01-01 | **E6 多模态返回不做**（`[IMAGE: id]` → base64 塞进响应） | 响应会从几 KB 涨到几百 KB，多数 MCP Client 也不渲染；等课 8 Dashboard 真要展示图片时再落地 |
+| 2027-01-02 | 课 6：父子 span 用 **`AsyncLocalStorage`（`node:async_hooks`）**，不用实例级栈、也不给调用点加 `parent` 参数 | 栈是单点的：`Promise.allSettled` 并行时 dense 压栈后 await、sparse 压栈会把父认成 dense（错）；ALS 挂在异步上下文上天然并行安全，也是 OTel JS 的做法；`measure()` 签名不变（20+ 调用方零改动） |
+| 2027-01-02 | `TraceStage` 新增必填 `span_id` / `parent_span_id` / `depth`（+可选 `started_ms`）；`TraceDict` 新增 `total_elapsed_ms`（未 `finish` 时 `null`） | 无 `started_ms` 画不出并行瀑布图；`total_elapsed_ms` 未结束就报数是编数据。全仓库只有 `trace_context.ts` 构造 `TraceStage`，加必填字段不破任何调用方 |
+| 2027-01-02 | 时间字段**保留 `created_at`**（对齐 spec 的 `started_at` 只记在 lesson-06） | 课 3 契约 + 已有测试 + `IngestionResult.trace` + query-cli e2e 都在用；改名收益为零、破坏面不小 |
+| 2027-01-02 | 落盘 = `observability/jsonl.ts`（`appendJsonl`）+ `core/trace/trace_collector.ts`（`createTraceCollector`）；**F2 的 JSONFormatter 等价物是课 0 就有的 JSON Lines logger**，本次只补「文件落盘」 | 职责分层：`jsonl` 只管写（失败照抛）、collector 管「要不要写 / 写失败只 warn」。jsonl 而非 sqlite/数组：append-only 抗崩 + 可 `jq` |
+| 2027-01-02 | **Collector 是旁路**：`collect()` 内部 catch 一切 → `warn` → 返回 `false`，**永不抛**；自己补 `finish()`；`WeakSet<TraceContext>` 幂等；`trace_enabled:false` → 一条都不写 | 可观测性不能成为故障源（磁盘满不该让检索变 `-32603`）；三条出口都调 collect 也不会重复写 |
+| 2027-01-02 | **`measure` 第三参支持「结果驱动 data」**（`(result) => Record`） | 「融合后剩几条 / 过滤后剩几条」只能事后知道；抛错时不调 builder（不留半截假数据） |
+| 2027-01-02 | F3 埋点**不重命名既有的 `dense.*` / `sparse.*` / `rerank.rank`**，只补 `query_processing` / `hybrid.recall`（父 span）/ `fusion`；spec 的 5 段口径用「父子 + 映射表」对齐 | 改名要动课 4 的 6 条断言与 lesson-04 契约；`hybrid.recall` 让并行的两路在瀑布图上并排而非首尾相接 |
+| 2027-01-02 | F4 埋点**不改 `encode` / `store` 的名字**（spec 叫 embed / upsert）；`IngestionPipelineOptions.collector` 默认 `undefined` = 不落盘，生产由 `createIngestionPipeline` 按 `settings.observability` 造 | `IngestionError.stage` union + 3 处测试 + lesson-03 契约；单测/集成测试不传 collector → 绝不往仓库 `logs/` 写垃圾 |
+| 2027-01-02 | `pnpm query` 的 trace**始终创建**（`--verbose` 只决定「要不要打 stderr」）；落盘由 collector 按配置决定 | 课 4 时「不 verbose 就没 trace」= 线上出事没法查；`--verbose` 额外打 `{"trace_summary": …}` |
+| 2027-01-02 | MCP `trace_id` **只进 `structuredContent`，不进 Markdown 正文**；`trace_id` 与「有没有落盘」无关（禁用/collector 挂了照给） | 正文给模型/人读、id 给程序排障；不动课 5 的正文断言；排障至少能问「这次请求 id 是 xxx」 |
+| 2027-01-02 | **F5 `on_progress` 课 6 不做**（`LEARNING_PLAN` 课 6 是 F1~F4） | 它是课 8 Dashboard G4 进度条的前置，届时和页面一起做才有验证场景 |
+| 2027-01-02 | 测试里的 trace 路径**一律指 tmpdir**（`ingestion-pipeline` / `data-ingestion` / `query-cli` 三处 settings 覆盖 `trace_file`） | 默认 `./logs/traces.jsonl` 会污染仓库（虽已 gitignore），且让 e2e 不 hermetic |
 
 ## 7. 环境注意
 

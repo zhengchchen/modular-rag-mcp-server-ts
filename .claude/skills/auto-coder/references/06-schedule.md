@@ -17,9 +17,9 @@
 | 2 | Libs 可插拔层 | 阶段 B（B1~B7） | ✅ |
 | 3 | Ingestion 管线 | 阶段 C（C1~C14） | ✅ |
 | 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ✅ |
-| 5 | MCP 工具收口（E3 真链路 + E4 + E5，E6 选做） | 阶段 E（E3~E6） | 🔶 |
-| 6 | 可观测性 Trace | 阶段 F（F1~F4） | ⬜ |
-| 7 | 评估体系 | 阶段 H（H1~） | ⬜ |
+| 5 | MCP 工具收口（E3 真链路 + E4 + E5，E6 选做） | 阶段 E（E3~E6） | ✅ |
+| 6 | 可观测性 Trace | 阶段 F（F1~F4；F5 留给课 8） | ✅ |
+| 7 | 评估体系 | 阶段 H（H1~） | 🔶 下一课 |
 | 8 | Dashboard（React 轻量版，选做） | 阶段 G（G1~） | ⬜ |
 | 9 | Agent Client（加分） | 第 7 章（Agentic RAG） | ⬜ |
 
@@ -100,13 +100,13 @@
 
 ---
 
-### 课 6：可观测性 Trace ⬜
+### 课 6：可观测性 Trace ✅
 
 - **目标**：`TraceContext` 落盘（`logs/traces.jsonl`）+ TraceCollector + Ingestion/Query 双链路打点收口。
-- **对应**：DEV_SPEC F1~F4。
-- **产出**：`src/core/trace/{trace_context,trace_collector}.ts`、`logs/traces.jsonl` 写入、相关单测。
-- **验收**：一次 query 产生一条完整 trace（各阶段耗时 + 候选数）；一次 ingestion 产生一条；日志文件可解析为 JSON Lines。
-- **测试**：`pnpm test -- tests/unit/trace-context.test.ts`
+- **对应**：DEV_SPEC F1~F4（**F5 `on_progress` 未做**，留给课 8 Dashboard G4）。
+- **产出**：`src/core/trace/trace_context.ts`（增强：`elapsedMs` / `total_elapsed_ms` / `summarize()` / **ALS 父子 span**）、`src/core/trace/trace_collector.ts`、`src/observability/jsonl.ts`、`src/core/query_engine/hybrid_search.ts`（F3 三段）、`src/ingestion/pipeline.ts`（F4 三出口落盘）、`scripts/query.ts`、`src/mcp_server/tools/query_knowledge_hub.ts`（`structuredContent.trace_id`）、`docs/lessons/lesson-06.md`。
+- **验收**：✅ 一次 query 产生一条完整 trace（`query_processing` / `hybrid.recall` ▸ `dense.*`+`sparse.*` / `fusion` / `rerank.rank`）；✅ 一次 ingestion 产生一条（含 `skipped` 与失败路径）；✅ `logs/traces.jsonl` 可逐行 `JSON.parse`。
+- **测试**：`pnpm test -- tests/unit/trace-context.test.ts tests/unit/trace-collector.test.ts tests/unit/jsonl.test.ts`（全量：62 files / 795 tests）
 
 ---
 

@@ -296,4 +296,55 @@
 - 兼容：传 chunk_id 也认（抠 16 位十六进制前缀）——Agent 常把 citations 里的 chunk_id 当文档 id。
 - 陷阱：向量库里的 tags 是 `tags_json` 字符串（C12 压平规则的代价）→ 要 `JSON.parse`，坏 JSON 就当没有 tags（不让整个工具挂）。
 
-<!-- 课 6 起，逐节追加 -->
+## 课 6 · 可观测性 Trace（spec 阶段 F1~F4）
+
+**Q1：trace / log / metric 怎么分？RAG 为什么要「显式传 `TraceContext`」而不是全局单例？**
+
+- 一句话答案：**log** 回答「这一刻发生了什么」（`logger` → stderr）；**metric** 回答「整体水位怎么样」（课 7 的 hit_rate / MRR）；**trace** 回答「**这一次请求**每一步慢在哪、错在哪」（`logs/traces.jsonl` + Chrome Performance 面板那种瀑布图）。
+- 为什么显式传：全局单例在**并发**下会串（两个请求共用一个 `currentTrace`，A 的阶段记到 B 头上）；显式传参就是依赖注入那一套 —— 谁用谁传、测试可注入、无隐式状态。代价是签名多一个可选参数。
+- 结合代码：`src/core/trace/trace_context.ts`（`recordStage` / `measure`）；`src/core/query_engine/hybrid_search.ts` 的 `timed()` 把可选 trace 收敛成一行；`src/observability/logger.ts`（JSON Lines → **stderr**，stdout 留给 MCP）。
+- 追问 / 陷阱：
+  1. **`trace?.measure(...)` 是 bug**：`trace` 为 `undefined` 时整个表达式短路，`run()` 根本不执行 —— 必须显式 `if (trace === undefined) return await run();`；
+  2. 埋点写在业务里会不会污染代码？我们的做法是**只在编排层埋**（pipeline / HybridSearch / CoreReranker），叶子组件只管返回数据；`measure` 签名不变，20+ 个调用方一行没改；
+  3. 为什么日志一律 stderr？MCP 的 stdio 传输用 stdout 传 JSON-RPC，混一行日志客户端就解析失败（课 1 的教训）。
+
+**Q2：扁平 stages 为什么还要父子 span？实例级栈在并行下为什么会串味，`AsyncLocalStorage` 怎么解决？**
+
+- 一句话答案：dense / sparse 是 **`Promise.allSettled` 并行**跑的，只有扁平的 `{stage, duration_ms}` 时你只能按完成顺序画成两条**首尾相接**的条 —— 看起来像串行，误导排障；所以要 `parent_span_id` + `started_ms`（相对起点偏移）才能画成**并排**的两条。
+- 为什么不能用栈：**栈是单点**的。`dense` 压栈后 `await` 让出 → `sparse` 这时压栈，栈顶还是 dense 的 span ⇒ sparse 的父认错。ALS 把「当前活跃 span」挂到**异步上下文**上，`await` 之后各条流还能找回自己的父（OpenTelemetry JS 也是这么干）。
+- 结合代码：`src/core/trace/trace_context.ts`（`spanStorage = new AsyncLocalStorage<ActiveSpan>()`；`measure` 里 `spanStorage.run({spanId, depth}, fn)`）；`tests/unit/trace-context.test.ts` 的「并发两条流各自嵌套 → 父不串」这条**换回数组栈就会先失败**。
+- 追问 / 陷阱：
+  1. `run()` 之外的 `getStore()` 是 `undefined` → 顶层 span 的 `parent_span_id` 为 `null`、`depth` 为 0；
+  2. 嵌套里抛错上下文会不会泄漏？不会（`run` 的作用域跟着异步链走），有测试钉住「抛错后下一个顶层段仍是 depth 0」；
+  3. 手工 `recordStage` 也认当前活跃 span（所以 `measure` 里的 `recordStage` 会自动成为子 span）。
+
+**Q3：为什么落盘用 jsonl 而不是 sqlite / JSON 数组？代价是什么？**
+
+- 一句话答案：jsonl **append-only**（进程半路挂掉最坏丢最后一行，前面读到的都是完整记录）、**人可读可 grep**（`tail -f logs/traces.jsonl | jq '.stages[]'`）、**零依赖**（课 8 Dashboard 按行读，不需要数据库服务）。
+- 代价：**文件会一直长**（v1 不做轮转，写在 `docs/lessons/lesson-06.md` 第五节）；也没有查询能力，要按 `trace_type` 过滤只能全量扫。
+- 结合代码：`src/observability/jsonl.ts`（`appendJsonl`：`mkdir -p` + `appendFile`，写失败**照原样抛**）；`src/core/trace/trace_collector.ts`（吞错 + warn 的职责在 collector，不在这层）。
+- 追问 / 陷阱：
+  1. JSON 数组为什么不行？要么整体重写（O(n) + 崩溃点可能写坏整个文件），要么半截非法；
+  2. 内容里有换行会不会破坏「一行一记录」？`JSON.stringify` 会把 `\n` 转义，有测试钉住；
+  3. `logs/` 已被 `.gitignore` 忽略；**单测的 trace 路径一律指到 tmpdir**，否则跑测试会往仓库写垃圾。
+
+**Q4：可观测性组件为什么必须「旁路、失败不抛」？`trace_enabled: false` 为什么还保留 `trace_id`？**
+
+- 一句话答案：trace 是**旁路**，不是主流程的一部分 —— 磁盘满 / 目录没权限 / collector 建不起来，都不该让用户的检索变成 `-32603`。所以 `collect()` 内部 catch 一切 → `logger.warn` → 返回 `false`；工具里 `collector` 建不起来就 `undefined`，`collect` 直接跳过。
+- 为什么开关了还给 id：`trace_id` 与「有没有落盘」无关 —— 关掉落盘时仍能在响应里回一个 id，让用户报障时说「这次请求 id 是 xxx」，日志里（哪怕只有 stderr）也能对得上。
+- 结合代码：`src/core/trace/trace_collector.ts`（`collect` 永不抛；`trace_enabled: false` → 返回 `false` 不写；`WeakSet` 保证同一条 trace 只写一次 —— pipeline 三条出口都调也不重复）；`src/mcp_server/tools/query_knowledge_hub.ts`（`collector = await getCollector().catch(() => undefined)`）；`tests/unit/trace-collector.test.ts`（sink 抛错 → 返回 false + warn）。
+- 追问 / 陷阱：
+  1. **失败时 trace 才最值钱**：pipeline 的 `stage()` 里先 `collectTrace` 再抛 `IngestionError`，CLI/工具也都在 catch 里 collect；
+  2. `collect()` 会自己补 `finish()` —— 调用方漏了也不会落一条 `total_elapsed_ms: null` 的记录；
+  3. 并发 `collect` 的代价：先占位再写（避免重复写），所以写失败的那条不重试（写在 lesson-06 已知上限）。
+
+**Q5：怎么用 trace 定位「检索慢 30 秒」？**
+
+- 一句话答案：先看 `summarize()`（按阶段聚合、按合计耗时降序）找到最慢那段，再顺着 `parent_span_id` / `started_ms` 看它是**自己慢**还是**在等谁** —— 例：课 4 真机数据里 `dense.embed` 285~295ms / 总 312ms（占 90%），结论是「慢在 embedding，不是 rerank」，于是优化方向是换本地模型 / 加缓存，而不是去调 `rrf_k`。
+- 结合代码：`TraceContext.summarize()`（`{stage, count, total_ms, max_ms}`，合计相同按 stage 名定序保证确定性）；`pnpm query --verbose` 会额外打一行 `{"trace_summary": [...]}`；MCP 侧拿响应里的 `structuredContent.trace_id` 去 `logs/traces.jsonl` 里 `jq 'select(.trace_id=="…")'`。
+- 追问 / 陷阱：
+  1. **同名阶段多次出现要合计**（`encode` 按批会有 `dense_encoder` × N）—— 所以 `summarize` 有 `count` / `total_ms` / `max_ms`；
+  2. `elapsedMs('不存在的段')` 返回 `undefined` 而不是 0（0 会被读成「有这段、耗时 0」）；
+  3. 并行两路的耗时**不能相加**（`hybrid.recall` = max(dense, sparse) 而不是和），所以别拿子 span 之和去对总耗时。
+
+<!-- 课 7 起，逐节追加 -->

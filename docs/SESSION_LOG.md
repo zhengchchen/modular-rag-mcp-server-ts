@@ -402,3 +402,61 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - **课 6 · 可观测性 Trace（spec F1~F4）**：把现在的最小兼容层 `src/core/trace/trace_context.ts`（`measure` / `recordStage` / `toDict`）升级成真正的 span 树（父子 span、阶段耗时汇总、`TraceContext` 落日志/落盘），并让 MCP 响应带 trace id。
 - 之后：课 7 评估（H）→ 课 8 Dashboard（G）→ 课 9 Agent Client。
 
+---
+
+## 2027-01-02 · 会话 10：课 6 · 可观测性 Trace（spec 阶段 F：F1~F4）
+
+### 先出的技术方案（用户确认了 4 个决策点）
+
+| 决策点 | 选择 |
+|---|---|
+| 父子 span 实现 | **`AsyncLocalStorage`**（不是实例级栈，也不给调用点加 `parent` 参数） |
+| 时间字段名 | **保留 `created_at`**（spec 叫 `started_at`，差异记进 lesson-06） |
+| MCP 的 trace_id | **只进 `structuredContent.trace_id`**（不动 Markdown 正文） |
+| spec F5 `on_progress` | **本课不做**（留给课 8 Dashboard G4） |
+
+### 切片与提交
+
+| 切片 | 内容 | 提交 |
+|---|---|---|
+| 1（F1） | `TraceContext` 增强：`elapsedMs(stage?)` / `toDict().total_elapsed_ms`（未 finish = `null`）/ `summarize()`（按 stage 聚合、total_ms 降序、同值按名字定序）/ **ALS 父子 span**（`span_id` / `parent_span_id` / `depth` / `started_ms`） | `c876357` |
+| 2（F2） | `src/observability/jsonl.ts`（`appendJsonl`：`mkdir -p` + `appendFile`，失败照抛）+ `src/core/trace/trace_collector.ts`（`createTraceCollector`：旁路不抛 / 自动 `finish` / `WeakSet` 幂等 / `trace_enabled:false` 不写 / `createFileTraceSink`） | `8f1bade` |
+| 3（F3） | `HybridSearch` 补 3 段：`query_processing` / `hybrid.recall`（**父 span**）/ `fusion`；`timed()` 薄封装（`trace?.measure(...)` 是 bug —— `undefined` 时 `run()` 不执行）；`measure` 第三参支持「结果驱动 data」 | `9176c1e` |
+| 4（F4） | `IngestionPipelineOptions.collector`（默认不传 = 不写）+ 三条出口（`skipped` / `success` / 失败）都 `collectTrace` + `createIngestionPipeline` 按 `settings.observability` 造 collector | `2c22ea5` |
+| 5 | `scripts/query.ts`：trace **始终创建**、落盘由 collector 决定、`--verbose` 仍打 stderr 并额外打 `{"trace_summary": …}`；失败路径也 collect | `ef8c57b` |
+| 6 | MCP `query_knowledge_hub`：每次调用一条 trace + 懒加载 collector（`getCollector` 可注入）+ 失败也留痕 + `structuredContent.trace_id` | `5917012` |
+| 7 | 收口：`docs/lessons/lesson-06.md` + 课 6 的 5 道面试题 + `AGENTS.md`（12 条 ADR + 状态）+ `LEARNING_PLAN.md` §7 + `README.md` + `06-schedule.md` + 本日志 | 收口提交 |
+
+### 本课立住的几个决定（已进 `AGENTS.md` ADR 表）
+
+1. **栈在并行下会串味** → 用 `AsyncLocalStorage`（`node:async_hooks`，零依赖，OTel JS 也这么做）。`measure()` 签名不变，20+ 调用方一行没改。
+2. **Collector 是旁路**：`collect()` 永不抛（写不进 trace 不能把检索变 `-32603`）、自己补 `finish()`、`WeakSet` 保证三条出口都调也只写一次。
+3. **段名不为了对齐 spec 而改**（`dense.*` / `sparse.*` / `rerank.rank` / `encode` / `store` 全是课 3/4 的契约）→ 用**父子关系 + 映射表**对齐 spec 的 5 段口径（lesson-06 第三节）。
+4. **埋点写「谁埋」很关键**：只在编排层埋（pipeline / HybridSearch / CoreReranker），叶子组件只管返回数据。
+5. **测试绝不往仓库 `logs/` 写**：三处 settings 夹具（`ingestion-pipeline` / `data-ingestion` / `query-cli`）把 `trace_file` 指到 tmpdir；手动构造 pipeline 的 `collector` 默认 `undefined`。
+
+### 验证
+
+- `pnpm test`（默认、离线）→ **62 files（57 passed / 5 skipped）/ 795 tests（787 passed / 8 skipped）**，1.79s，`EXIT=0`。
+- `pnpm typecheck` → 0 错。
+- 门控真机（`RUN_*`）本课未动，保持跳过（8 skipped）。
+
+### 踩到的坑（给下一次会话）
+
+- 本机 `run_commands` 的 shell 集成坏了：返回**退出码 130** 且内容是**上一次**终端快照（拿不到命令输出）。
+  可靠做法：`nohup sh -c '… > /tmp/x.txt 2>&1' &` + 用 `read_files` 读 `/tmp/x.txt`；
+  终端快照攒太大时先跑一次 `clear`。**长命令别在前台 sleep 等**。
+- 两条测试第一次是**自己写错断言**（fake engine 不会记 `rerank.rank`；collector 挂了 `trace_id` 也照给 —— 那是刻意的），实现没问题。
+- ESLint/tsc 提醒：`TraceStage` 加了必填字段前先确认全仓库没人手搓它（`grep` 过：只有 `trace_context.ts`）。
+- **脏目录坑**：跑 `pnpm test` 后仓库根多出一个 `logs/` —— 逐个 e2e 文件二分定位到
+  `tests/unit/mcp-tools.test.ts`：课 5 那些用例只注入了 `getEngine`，新的默认 collector provider
+  会读**仓库** `config/settings.yaml`（`trace_enabled: true`）→ 写 `./logs/traces.jsonl`。
+  修法：这些用例注入 `noopCollector`（`enabled: false`）；顺带给 `mcp-client` e2e 的离线 settings
+  也盖掉 `trace_file`（它 spawn 的子进程 cwd 是仓库根）。修完 `pnpm test` 后 `ls logs` → 不存在。
+
+### 下一步
+
+- **课 7 · 评估体系（spec 阶段 H）**：`EvalRunner` + golden test set + 阈值门控（Hit@K ≥ 0.9 / MRR ≥ 0.8），复用课 2 的 `CustomEvaluator`（`hit_rate` / `mrr` 已实现并有契约测试），必要时给 `trace_type: 'evaluation'` 打点。
+- 之后：课 8 Dashboard（G，含 F5 `on_progress`、读 `logs/traces.jsonl` 的 TraceService）→ 课 9 Agent Client。
+- 课 4 遗留的「metadata 过滤下推」仍待办（lesson-04 第五节）。
+

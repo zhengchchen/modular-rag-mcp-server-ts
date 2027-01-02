@@ -15,8 +15,8 @@
 | 3 | Ingestion 管线（阶段 C） | ✅ |
 | 4 | 检索链路 BM25 / RRF / Rerank（阶段 D） | ✅ |
 | 5 | MCP 工具收口（阶段 E：E3 真链路 + E4 + E5，E6 选做） | ✅（E6 明确不做） |
-| 6 | 可观测性 Trace（阶段 F） | 🔶 下一课 |
-| 7 | 评估体系（阶段 H） | ⬜ |
+| 6 | 可观测性 Trace（阶段 F：F1~F4） | ✅（F5 `on_progress` 留给课 8） |
+| 7 | 评估体系（阶段 H） | 🔶 下一课 |
 | 8 | Dashboard（阶段 G，选做） | ⬜ |
 | 9 | Agent Client（加分） | ⬜ |
 
