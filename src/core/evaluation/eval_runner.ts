@@ -66,6 +66,8 @@ export interface EvalQueryResult {
   readonly retrievedIds: readonly string[];
   /** 与 retrievedIds 同序的文件名（source 轨用） */
   readonly retrievedSources: readonly string[];
+  /** 与 retrievedIds 同序的 chunk 正文（`llm_judge` 判相关性必须看正文） */
+  readonly retrievedTexts: readonly string[];
   readonly expectedChunkIds: readonly string[];
   readonly expectedSources: readonly string[];
   /** 双轨口径下第一个命中的排名（1-based）；没命中 → null */
@@ -183,12 +185,14 @@ export class EvalRunner {
 
       const retrievedIds = results.map((item) => item.chunk_id);
       const retrievedSources = results.map((item) => sourceOf(item) ?? '');
+      const retrievedTexts = results.map((item) => item.text);
       const matchedRank = matchRank(retrievedIds, retrievedSources, testCase);
 
       return {
         query: testCase.query,
         retrievedIds,
         retrievedSources,
+        retrievedTexts,
         expectedChunkIds: [...testCase.expected_chunk_ids],
         expectedSources: [...testCase.expected_sources],
         matchedRank,
@@ -267,5 +271,11 @@ function toEvalCase(item: EvalQueryResult): EvalCase {
       : // 一条都没召回到期望文件：这是 0 命中（合法），不是「没有标准答案」（会抛错）
         item.expectedSources.map((source) => `source:${source}`);
 
-  return { query: item.query, expectedIds, retrievedIds: item.retrievedIds };
+  return {
+    query: item.query,
+    expectedIds,
+    retrievedIds: item.retrievedIds,
+    // 正文一起带过去：纯计算指标忽略它，`llm_judge` 靠它判相关性
+    retrievedTexts: item.retrievedTexts,
+  };
 }

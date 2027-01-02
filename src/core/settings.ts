@@ -86,7 +86,9 @@ const RerankSettingsSchema = z.object({
 });
 
 const EvaluationSettingsSchema = z.object({
-  backends: z.array(z.enum(['custom_metrics', 'ragas', 'deepeval'])).default(['custom_metrics']),
+  backends: z
+    .array(z.enum(['custom_metrics', 'llm_judge', 'ragas', 'deepeval']))
+    .default(['custom_metrics']),
   metrics: z.array(z.string()).default([]),
   /**
    * 达标线（课 7 · spec 4.3 L1216：Hit Rate@K ≥ 0.9 / MRR ≥ 0.8 / NDCG@K ≥ 0.85）。

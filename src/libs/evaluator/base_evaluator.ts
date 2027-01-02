@@ -36,6 +36,13 @@ export interface EvalCase {
   readonly expectedIds: readonly string[];
   /** 系统返回的 chunk id，**按排名先后**（就是被测链路的最终输出） */
   readonly retrievedIds: readonly string[];
+  /**
+   * 与 `retrievedIds` **同序**的 chunk 正文（课 7 新增，可选）。
+   * 为什么需要：`llm_judge` 后端（LLM-as-judge）判「这段与问题相关吗」必须看正文，
+   * 光有 id 是判不了的；纯计算指标（hit_rate / mrr / ndcg）直接忽略它。
+   * 为什么不设成必填：课 2 已定的契约 + 一堆测试与 Fake 只给 id，填了反而变噪音。
+   */
+  readonly retrievedTexts?: readonly string[];
 }
 
 /** 单条 case 的指标明细（课 6 的 dashboard / trace 用定位坏 case） */

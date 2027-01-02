@@ -16,9 +16,21 @@ import { LibsError } from '@/libs/errors';
 import { BaseEvaluator, type EvalCase, type EvalReport } from '@/libs/evaluator/base_evaluator';
 
 export const CONTRACT_CASES: readonly EvalCase[] = [
-  { query: 'q1 命中第一名', expectedIds: ['a'], retrievedIds: ['a', 'b', 'c'] },
-  { query: 'q2 命中第三名', expectedIds: ['x'], retrievedIds: ['b', 'c', 'x'] },
-  { query: 'q3 没命中', expectedIds: ['z'], retrievedIds: ['b', 'c'] },
+  {
+    query: 'q1 命中第一名',
+    expectedIds: ['a'],
+    retrievedIds: ['a', 'b', 'c'],
+    // 课 7：LLM-as-judge（`llm_judge` 后端）要「chunk 正文」才能判相关性 → 契约夹具带上它；
+    // 纯计算指标（hit_rate / mrr / ndcg）直接忽略这个字段。
+    retrievedTexts: ['片段 a', '片段 b', '片段 c'],
+  },
+  {
+    query: 'q2 命中第三名',
+    expectedIds: ['x'],
+    retrievedIds: ['b', 'c', 'x'],
+    retrievedTexts: ['片段 b', '片段 c', '片段 x'],
+  },
+  { query: 'q3 没命中', expectedIds: ['z'], retrievedIds: ['b', 'c'], retrievedTexts: ['片段 b', '片段 c'] },
 ];
 
 /** 记账用 Fake（工厂测试用）：不真算指标，只回一个结构合法的报告 */

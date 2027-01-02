@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { UnsupportedProviderError } from '@/libs/errors';
+import { ProviderConfigError, UnsupportedProviderError } from '@/libs/errors';
 import { CustomEvaluator } from '@/libs/evaluator/custom_evaluator';
+import { LlmJudgeEvaluator } from '@/libs/evaluator/llm_judge_evaluator';
 import {
   createEvaluatorRegistry,
   createEvaluators,
@@ -28,12 +29,17 @@ class StubLLM extends BaseLLM {
 }
 
 function evaluationSettings(overrides: Partial<EvaluationSettings> = {}): EvaluationSettings {
-  return { backends: ['custom_metrics'], metrics: ['hit_rate', 'mrr'], ...overrides };
+  return {
+    backends: ['custom_metrics'],
+    metrics: ['hit_rate', 'mrr'],
+    thresholds: { hit_rate: 0.9, mrr: 0.8, ndcg: 0.85 },
+    ...overrides,
+  };
 }
 
 describe('B6 · EvaluatorFactory', () => {
-  it('默认表只注册 custom_metrics（ragas / deepeval 属课 6 的 H1）', () => {
-    expect(defaultEvaluatorRegistry.names).toEqual(['custom_metrics']);
+  it('默认表注册 custom_metrics + llm_judge（ragas / deepeval 未实现、配了会 fail-fast）', () => {
+    expect(defaultEvaluatorRegistry.names).toEqual(['custom_metrics', 'llm_judge']);
     expect(defaultEvaluatorRegistry.has('ragas')).toBe(false);
     expect(defaultEvaluatorRegistry.has('deepeval')).toBe(false);
   });
@@ -80,7 +86,26 @@ describe('B6 · EvaluatorFactory', () => {
     expect(error).toBeInstanceOf(UnsupportedProviderError);
     expect((error as UnsupportedProviderError).component).toBe('Evaluator');
     expect((error as UnsupportedProviderError).provider).toBe('ragas');
-    expect((error as UnsupportedProviderError).supported).toEqual(['custom_metrics']);
+    expect((error as UnsupportedProviderError).supported).toEqual(['custom_metrics', 'llm_judge']);
+  });
+
+  it('backends: [llm_judge] + deps.llm → LlmJudgeEvaluator（prompt 可用 deps 注入，不碰磁盘）', async () => {
+    const evaluators = await createEvaluators(
+      evaluationSettings({ backends: ['llm_judge'] }),
+      { llm: new StubLLM(), promptTemplate: '判断相关性：\n{text}' },
+    );
+
+    expect(evaluators[0]).toBeInstanceOf(LlmJudgeEvaluator);
+    expect(evaluators[0]?.backend).toBe('llm_judge');
+  });
+
+  it('backends: [llm_judge] 但没给 llm → ProviderConfigError（构造期就炸，不等跑评估）', async () => {
+    const error = await createEvaluators(
+      evaluationSettings({ backends: ['llm_judge'] }),
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ProviderConfigError);
+    expect((error as ProviderConfigError).missing).toEqual(['llm']);
   });
 
   it('注入表不污染默认表', async () => {
@@ -94,10 +119,10 @@ describe('B6 · EvaluatorFactory', () => {
 
     expect(injected).toBeInstanceOf(FakeEvaluator);
     expect(production).toBeInstanceOf(CustomEvaluator);
-    expect(defaultEvaluatorRegistry.names).toEqual(['custom_metrics']);
+    expect(defaultEvaluatorRegistry.names).toEqual(['custom_metrics', 'llm_judge']);
   });
 
-  it('deps.llm 进上下文（预留给课 6 的 LLM-as-judge）', async () => {
+  it('deps.llm 进上下文（`llm_judge` 后端就是靠它）', async () => {
     const llm = new StubLLM();
     let seen: EvaluatorContext | undefined;
     const registry = createEvaluatorRegistry().register('custom_metrics', (ctx) => {
