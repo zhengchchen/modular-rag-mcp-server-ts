@@ -980,4 +980,15 @@ cross-encoder 离线 112ms；本地 `qwen3:32b` 精排一次 47s、精炼 ~22s/c
 - 继续复习：第 1 章 1-02 起（进度文件有效，1/75）。
 - 课 9 · Agent Client（DEV_SPEC 第 7 章）。
 
+### 收尾：删掉 `.github/skills/`（旧 Python 期副本）
+
+- 该目录**从未被 git 跟踪**（`git ls-files .github` = **0**）→ `rm -rf .github` 之后工作区**没有 diff**，所以这次能提交的只有文档改动。
+- 内容盘点（34 个文件 / 7 个 skill）：
+  - 与 `.claude/skills` **重复且更旧**：auto-coder（diff 7 行）/ qa-tester（8 行）/ resume-writer（2 行）/ skill-creator（1 行）；
+  - **唯一副本**：`package` / `project-learner`（学习教练）/ `setup`。
+- 已先整目录备份到 **`/tmp/github_skills_backup`** —— 想找回 `project-learner` 就从这里拿（临时目录，重启会没）。
+- 删前确认无活跃引用：`.claude/skills/**/*.md` 里 `.github` **0 命中**；只有本日志与 ADR 的历史叙述提到过（另有 github.com 的仓库 URL，与路径无关）。
+- 结果：仓库里只剩**一套** skill = `.claude/skills/`（auto-coder · qa-tester · resume-writer · skill-creator · project-review · interview-prep）。
+- 提交：`docs: 删除 .github/skills 旧副本（ADR 记录）`。
+
 
