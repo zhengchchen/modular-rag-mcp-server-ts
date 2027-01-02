@@ -23,15 +23,14 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { EvalRunner, type EvalRunResult } from '@/core/evaluation/eval_runner';
+import type { EvalRunResult } from '@/core/evaluation/eval_runner';
+import { runEvaluation } from '@/core/evaluation/evaluate_run';
 import { loadGoldenTestSet } from '@/core/evaluation/golden_test_set';
-import { evaluateThresholds, type ThresholdVerdict } from '@/core/evaluation/thresholds';
-import { createQueryEngine, type QueryEngineLike } from '@/core/query_engine/query_engine';
+import type { ThresholdVerdict } from '@/core/evaluation/thresholds';
+import type { QueryEngineLike } from '@/core/query_engine/query_engine';
 import { loadSettings, type Settings } from '@/core/settings';
-import { createTraceCollector, type TraceCollector } from '@/core/trace/trace_collector';
-import { TraceContext } from '@/core/trace/trace_context';
-import { createLLM } from '@/libs/llm/llm_factory';
-import { createEvaluators } from '@/libs/evaluator/evaluator_factory';
+import type { TraceCollector } from '@/core/trace/trace_collector';
+import type { StageSummary } from '@/core/trace/trace_context';
 import type { BaseEvaluator } from '@/libs/evaluator/base_evaluator';
 
 export const USAGE = `用法：pnpm evaluate [选项]
@@ -157,27 +156,6 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 默认 evaluator：按 `settings.evaluation.backends` 造；只有要 `llm_judge` 时才造 LLM（按需造，别为没配的 key 报错） */
-async function buildEvaluators(settings: Settings): Promise<BaseEvaluator[]> {
-  const needsLlm = settings.evaluation.backends.includes('llm_judge');
-  const llm = needsLlm ? await createLLM(settings.llm) : undefined;
-  return await createEvaluators(settings.evaluation, llm === undefined ? {} : { llm });
-}
-
-/**
- * 课 8 · 指标摊平成「指标名 → 值」（写进 trace 的 meta，Dashboard 历史趋势直接读）。
- * 多个后端有同名指标时**取第一份**（与 `evaluateThresholds` 的口径一致）；值取 4 位小数（同 stdout 报告）。
- */
-export function metricSummary(run: EvalRunResult): Record<string, number> {
-  const summary: Record<string, number> = {};
-  for (const report of run.reports) {
-    for (const metric of report.metrics) {
-      summary[metric.metric] ??= Number(metric.value.toFixed(4));
-    }
-  }
-  return summary;
-}
-
 /** stdout 那一行 JSON：指标 + 阈值判定 + 逐样本明细 */
 export function reportLine(
   run: EvalRunResult,
@@ -216,7 +194,7 @@ export function reportLine(
 function renderSummary(
   run: EvalRunResult,
   verdict: ThresholdVerdict | undefined,
-  traceSummary?: ReturnType<TraceContext['summarize']>,
+  traceSummary?: readonly StageSummary[],
 ): string {
   const lines: string[] = [`评估完成：${run.caseCount} 条样本`];
   for (const report of run.reports) {
@@ -287,54 +265,36 @@ export async function runEvaluateCli(
     return 2;
   }
 
-  const trace = new TraceContext({
-    traceType: 'evaluation',
-    meta: {
-      collection: args.collection ?? null,
-      test_set: args.testSetPath,
-      use_rerank: args.rerank,
-      top_k: args.topK ?? null,
-    },
-  });
-  const collector = deps.collector ?? createTraceCollector(settings.observability);
-
+  // 课 8：装配（trace / evaluator / 引擎 / 阈值判定 / meta）统一在 `runEvaluation` 里 ——
+  // Dashboard 的「评估面板」跑的是同一个函数（`src/core/evaluation/evaluate_run.ts`）。
   try {
-    const engine =
-      deps.createEngine === undefined ? await createQueryEngine(settings) : await deps.createEngine(settings);
-    const evaluators = deps.evaluators ?? (await buildEvaluators(settings));
-    const runner = new EvalRunner({
-      engine,
-      evaluators,
-      ...(args.collection === undefined ? {} : { collection: args.collection }),
-      ...(args.topK === undefined ? {} : { topK: args.topK }),
-      useRerank: args.rerank,
-      trace,
-    });
+    const outcome = await runEvaluation(
+      settings,
+      {
+        testSet,
+        testSetPath: args.testSetPath,
+        ...(args.collection === undefined ? {} : { collection: args.collection }),
+        ...(args.topK === undefined ? {} : { topK: args.topK }),
+        useRerank: args.rerank,
+        gate: args.gate,
+      },
+      {
+        ...(deps.createEngine === undefined ? {} : { createEngine: deps.createEngine }),
+        ...(deps.evaluators === undefined ? {} : { evaluators: deps.evaluators }),
+        ...(deps.collector === undefined ? {} : { collector: deps.collector }),
+      },
+    );
 
-    const run = await runner.run(testSet);
-    const verdict = args.gate
-      ? evaluateThresholds(run.reports, settings.evaluation.thresholds)
-      : undefined;
-
-    // 课 8：指标与判定也写进 trace —— 「评估面板」的历史趋势就是按 trace_type=evaluation 画的
-    // （光有耗时没有分数，那条 trend 就画不出来）。
-    trace.setMeta({
-      case_count: run.caseCount,
-      backends: run.reports.map((report) => report.backend),
-      metrics: metricSummary(run),
-      verdict: verdict === undefined ? null : { passed: verdict.passed, failures: verdict.failures.map((check) => check.metric) },
-    });
-
-    trace.finish();
-    await collector.collect(trace);
-
-    write(reportLine(run, verdict, trace.traceId));
-    writeError(renderSummary(run, verdict, args.verbose ? trace.summarize() : undefined));
-    return verdict === undefined || verdict.passed ? 0 : 1;
+    write(reportLine(outcome.run, outcome.verdict, outcome.traceId));
+    writeError(
+      renderSummary(
+        outcome.run,
+        outcome.verdict,
+        args.verbose ? [...outcome.traceSummary] : undefined,
+      ),
+    );
+    return outcome.verdict === undefined || outcome.verdict.passed ? 0 : 1;
   } catch (error) {
-    // 失败也留痕：课 6 的纪律（trace 在故障时最值钱）
-    trace.finish();
-    await collector.collect(trace);
     writeError(`评估失败：${reasonOf(error)}`);
     return 1;
   }
