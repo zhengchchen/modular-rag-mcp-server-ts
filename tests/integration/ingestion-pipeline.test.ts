@@ -16,12 +16,15 @@
  * InMemoryVectorStore（真实 LanceDB 有单独集成测试）、所有路径指 tmpdir。
  */
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { loadSettings, mergeConfig, validateSettings } from '@/core/settings';
+import { createFileTraceSink, createTraceCollector } from '@/core/trace/trace_collector';
+import type { TraceDict } from '@/core/trace/trace_context';
 import type { Document } from '@/core/types';
 import { DocumentChunker } from '@/ingestion/chunking/document_chunker';
 import { BatchProcessor } from '@/ingestion/embedding/batch_processor';
@@ -446,6 +449,8 @@ describe('C14 · createIngestionPipeline（按 settings 装配）', () => {
           },
         },
         vector_store: { persist_directory: join(dir, 'db', 'lancedb') },
+        // 课 6：trace 也指到 tmpdir —— 单测绝不往仓库 `logs/` 写垃圾
+        observability: { trace_file: join(dir, 'logs', 'traces.jsonl') },
       }),
     );
 
@@ -463,8 +468,92 @@ describe('C14 · createIngestionPipeline（按 settings 装配）', () => {
       expect(result.chunk_count).toBeGreaterThan(0);
       expect(await store.count()).toBe(result.chunk_count);
       expect(existsSync(join(dir, 'db', 'bm25', 'docs.json'))).toBe(true);
+      // 课 6 F4：装配层默认接上 collector → 跑完 traces.jsonl 多一行
+      expect(existsSync(join(dir, 'logs', 'traces.jsonl'))).toBe(true);
+      const written = await readTraces(join(dir, 'logs', 'traces.jsonl'));
+      expect(written.map((trace) => trace.trace_type)).toEqual(['ingestion']);
     } finally {
       pipeline.close();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 课 6 · F4：摄取链路落盘（collector 三条出口）
+// ---------------------------------------------------------------------------
+
+/** 读 traces.jsonl → TraceDict[] */
+async function readTraces(file: string): Promise<TraceDict[]> {
+  return (await readFile(file, 'utf8'))
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line) as TraceDict);
+}
+
+/** 造一个「落盘到 tmpdir 文件」的 collector（不传 logger，静音写盘失败用默认） */
+function fileCollector(traceFile: string) {
+  return createTraceCollector(
+    { trace_enabled: true, trace_file: traceFile },
+    { sink: createFileTraceSink(traceFile) },
+  );
+}
+
+describe('课 6 · F4 摄取链路落盘', () => {
+  it('成功摄取 → 落一行：trace_type=ingestion，5 个阶段口径（load/split/transform/encode/store）都在', async () => {
+    const traceFile = join(tempDir(), 'logs', 'traces.jsonl');
+    const h = harness({ collector: fileCollector(traceFile) });
+    const path = writeDoc(h.dir);
+
+    await h.pipeline.ingest({ path, collection: h.collection });
+
+    const traces = await readTraces(traceFile);
+    expect(traces).toHaveLength(1);
+    expect(traces[0]?.trace_type).toBe('ingestion');
+    expect(traces[0]?.stages.map((stage) => stage.stage)).toEqual(
+      expect.arrayContaining(['load', 'split', 'transform', 'encode', 'store']),
+    );
+    expect(typeof traces[0]?.total_elapsed_ms).toBe('number');
+    expect(traces[0]?.stages[0]?.span_id).toBeTruthy();
+  });
+
+  it('skipped 也落一行（带 integrity.skip 段 —— 跳过了也要留痕）', async () => {
+    const traceFile = join(tempDir(), 'logs', 'traces.jsonl');
+    const h = harness({ collector: fileCollector(traceFile) });
+    const path = writeDoc(h.dir);
+
+    await h.pipeline.ingest({ path, collection: h.collection });
+    await h.pipeline.ingest({ path, collection: h.collection });
+
+    const traces = await readTraces(traceFile);
+    expect(traces).toHaveLength(2);
+    expect(traces[1]?.stages.map((stage) => stage.stage)).toContain('integrity.skip');
+  });
+
+  it('load 阶段炸了也落一行：带 ingestion.failed + error（失败时 trace 才最值钱）', async () => {
+    const traceFile = join(tempDir(), 'logs', 'traces.jsonl');
+    const h = harness({
+      loaderFactory: () => new ExplodingLoader(),
+      collector: fileCollector(traceFile),
+    });
+    const path = writeDoc(h.dir);
+
+    await expect(h.pipeline.ingest({ path, collection: h.collection })).rejects.toThrow(
+      /解析器炸了/,
+    );
+
+    const traces = await readTraces(traceFile);
+    expect(traces).toHaveLength(1);
+    const failed = traces[0]?.stages.find((stage) => stage.stage === 'ingestion.failed');
+    expect(failed?.data).toEqual({ stage: 'load' });
+    expect(failed?.error).toContain('解析器炸了');
+  });
+
+  it('不传 collector（手动构造，单测默认）→ 一个文件都不写', async () => {
+    const h = harness();
+    const path = writeDoc(h.dir);
+
+    await h.pipeline.ingest({ path, collection: h.collection });
+
+    expect(existsSync(join(h.dir, 'logs'))).toBe(false);
   });
 });

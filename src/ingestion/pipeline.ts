@@ -24,6 +24,7 @@
 import { join } from 'node:path';
 
 import type { Settings } from '@/core/settings';
+import { createTraceCollector, type TraceCollector } from '@/core/trace/trace_collector';
 import { TraceContext, type TraceDict } from '@/core/trace/trace_context';
 import type { Chunk, ChunkRecord, Document } from '@/core/types';
 import { DocumentChunker, createDocumentChunker } from '@/ingestion/chunking/document_chunker';
@@ -112,6 +113,12 @@ export interface IngestionPipelineOptions {
   readonly loaderFactory?: (path: string, options: { imagesDir: string }) => BaseLoader;
   /** 日志（默认 stderr 的结构化日志） */
   readonly logger?: Logger;
+  /**
+   * 课 6 · trace 落盘器。**不传 = 不落盘** —— 手动构造（单测）默认走这条路径，
+   * 所以测试不会往仓库 `logs/` 写垃圾；生产由 `createIngestionPipeline` 按
+   * `settings.observability` 接上真的文件 sink。
+   */
+  readonly collector?: TraceCollector;
 }
 
 export interface IngestInput {
@@ -156,6 +163,7 @@ export class IngestionPipeline {
   private readonly imagesDir: string;
   private readonly loaderFactory: (path: string, options: { imagesDir: string }) => BaseLoader;
   private readonly logger: Logger;
+  private readonly collector?: TraceCollector;
 
   constructor(options: IngestionPipelineOptions) {
     this.integrity = options.integrity;
@@ -168,6 +176,7 @@ export class IngestionPipeline {
     this.imagesDir = options.imagesDir;
     this.loaderFactory = options.loaderFactory ?? createLoader;
     this.logger = options.logger ?? getLogger();
+    this.collector = options.collector;
   }
 
   /**
@@ -202,6 +211,7 @@ export class IngestionPipeline {
       const chunkCount = history?.chunk_count ?? 0;
       trace.recordStage('integrity.skip', { data: { file_hash: fileHash, collection } });
       trace.finish();
+      await this.collectTrace(trace);
       this.logger.info('内容未变更且已成功摄取过，跳过', {
         file_path: filePath,
         collection,
@@ -313,6 +323,7 @@ export class IngestionPipeline {
       chunkCount: records.length,
     });
     trace.finish();
+    await this.collectTrace(trace);
 
     const result: IngestionResult = {
       file_path: filePath,
@@ -343,6 +354,15 @@ export class IngestionPipeline {
     this.imageStorage.close();
   }
 
+  /**
+   * 课 6 · trace 落盘（**三条出口都调**：skipped / success / 失败）。
+   * collector 自己吞异常（旁路原则），所以这里可以放心 `await`；
+   * 不传 collector 时是 `undefined?` → 什么都不做。
+   */
+  private async collectTrace(trace: TraceContext): Promise<void> {
+    await this.collector?.collect(trace);
+  }
+
   // -------------------------------------------------------------------------
 
   /**
@@ -367,6 +387,8 @@ export class IngestionPipeline {
       });
       trace.recordStage('ingestion.failed', { data: { stage }, error: reason });
       trace.finish();
+      // 失败时 trace 才最值钱：先落盘，再把异常抛给上层
+      await this.collectTrace(trace);
       await this.integrity.markFailed(ctx.fileHash, `${stage} 阶段失败：${reason}`, {
         collection: ctx.collection,
         filePath: ctx.filePath,
@@ -471,5 +493,7 @@ export async function createIngestionPipeline(
     bm25Indexer: createBm25Indexer(ingestion),
     imageStorage: createImageStorage(ingestion),
     imagesDir: paths.images_dir,
+    // 课 6 F4：装配层按 `settings.observability` 接上落盘器（`trace_enabled: false` 时它内部 no-op）
+    collector: createTraceCollector(settings.observability),
   });
 }

@@ -13,7 +13,7 @@
  *  - 「入口本身能不能被 node+tsx 拉起」由最后一个 `--help` 子进程用例覆盖（不联网）。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -56,7 +56,8 @@ function writeTmpSettings(dir: string): string {
         },
       },
       vector_store: { persist_directory: join(dir, 'db', 'lancedb') },
-      observability: { log_level: 'ERROR' },
+      // 课 6：trace 落盘也指到 tmpdir（默认的 ./logs/traces.jsonl 会污染仓库）
+      observability: { log_level: 'ERROR', trace_file: join(dir, 'logs', 'traces.jsonl') },
     }),
   );
   const path = join(dir, 'settings.yaml');
@@ -206,6 +207,17 @@ describe('C15 · CLI 真跑（注入 Fake，tmpdir 落盘）', () => {
     expect(existsSync(join(dir, 'db', 'integrity.db'))).toBe(true);
     expect(existsSync(join(dir, 'db', 'image.db'))).toBe(true);
     expect(err.join('\n')).toContain('成功 1 / 跳过 0 / 失败 0');
+
+    // 课 6 F4：CLI 跑完 traces.jsonl 落了一行 ingestion trace（settingsPath 透传到 collector）
+    const traceFile = join(dir, 'logs', 'traces.jsonl');
+    expect(existsSync(traceFile)).toBe(true);
+    const traces = readFileSync(traceFile, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { trace_type?: string; stages?: Array<{ stage: string }> });
+    expect(traces).toHaveLength(1);
+    expect(traces[0]?.trace_type).toBe('ingestion');
+    expect(traces[0]?.stages?.map((stage) => stage.stage)).toContain('store');
   });
 
   it('第二次跑（内容未变）→ 跳过，且不再调 embedding', async () => {
