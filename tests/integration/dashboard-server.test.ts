@@ -60,6 +60,16 @@ function fakeBackend(): DashboardBackend & { calls: Array<{ method: string; args
       record('deleteDocument', [docId, collection]);
       return { doc_id: docId, collection, vector_deleted: 2, complete: true, errors: [] };
     },
+    resolveChunks: async (ids) => {
+      record('resolveChunks', [ids]);
+      return ids.map((chunk_id) => ({
+        chunk_id,
+        doc_id: 'aaaa1111bbbb2222',
+        file_path: 'docs/a.md',
+        collection: 'docs',
+        chunk_index: 0,
+      }));
+    },
     listTraces: async (query) => {
       record('listTraces', [query]);
       return { traces: [], total: 0, skipped_lines: 0 };
@@ -179,6 +189,40 @@ describe('课 8 · Dashboard API · 读接口', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual([{ trace_id: 'e1', metrics: { hit_rate: 1 } }]);
+  });
+
+  it('GET /api/chunks/resolve?ids=a,b → 200（chunk_id → 文件名的轻量反查）', async () => {
+    const response = await fetch(`${h.base}/api/chunks/resolve?ids=aaaa1111bbbb2222_0000_beef,cccc3333dddd4444_0001_cafe`);
+
+    expect(response.status).toBe(200);
+    expect(h.backend.calls.at(-1)).toEqual({
+      method: 'resolveChunks',
+      args: [['aaaa1111bbbb2222_0000_beef', 'cccc3333dddd4444_0001_cafe']],
+    });
+    expect((await response.json()) as unknown[]).toHaveLength(2);
+  });
+
+  it('ids 去重（同一条快照里同一个 chunk 出现两次只查一次）', async () => {
+    await fetch(`${h.base}/api/chunks/resolve?ids=a1,a1,a2`);
+
+    expect(h.backend.calls.at(-1)).toEqual({ method: 'resolveChunks', args: [['a1', 'a2']] });
+  });
+
+  it('缺 ids / ids 全是空串 → 400（不把空数组丢给服务层）', async () => {
+    const missing = await fetch(`${h.base}/api/chunks/resolve`);
+    const empty = await fetch(`${h.base}/api/chunks/resolve?ids=,,`);
+
+    expect(missing.status).toBe(400);
+    expect(empty.status).toBe(400);
+    expect((await json(missing))['error']).toMatchObject({ code: 'bad_request' });
+  });
+
+  it('一次要的 id 太多（> 200）→ 400（不给无界 URL 和后端）', async () => {
+    const many = Array.from({ length: 201 }, (_, index) => `id${String(index)}`).join(',');
+    const response = await fetch(`${h.base}/api/chunks/resolve?ids=${many}`);
+
+    expect(response.status).toBe(400);
+    expect((await json(response))['error']).toMatchObject({ code: 'bad_request' });
   });
 });
 

@@ -12,6 +12,8 @@ export interface DashboardBackend {
   documents(collection?: string): Promise<unknown>;
   documentDetail(docId: string, collection?: string): Promise<unknown | null>;
   deleteDocument(docId: string, collection: string): Promise<unknown>;
+  /** chunk_id → 来源文件名（Query 追踪页把 `chunk_id` 显示成文件用的轻量反查） */
+  resolveChunks(ids: readonly string[]): Promise<unknown>;
   listTraces(query: { type?: string; limit?: number; q?: string }): Promise<unknown>;
   getTrace(traceId: string): Promise<unknown | null>;
   evalHistory(): Promise<unknown>;

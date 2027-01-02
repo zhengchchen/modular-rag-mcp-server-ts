@@ -332,3 +332,103 @@ describe('课 8 · G2 DocumentManager · getCollectionStats（总览页的资产
   });
 });
 
+/**
+ * 课 8 补丁 · `resolveChunks`：Query 追踪页把 `chunk_id` 显示成文件名用的**轻量**反查。
+ *
+ * trace 的排名快照只存 `chunk_id` + `score`（正文绝不进 jsonl），所以只能拿 id 回来问
+ * 「这是哪篇文档的第几块」——反查不到就给 `null`，**不编造**。
+ */
+describe('补丁 · DocumentManager · resolveChunks（chunk_id → 文件名）', () => {
+  it('反查出 file_path / collection / chunk_index（不取正文）', async () => {
+    const h = harness();
+    await h.seed(DOC_A);
+
+    const refs = await h.manager.resolveChunks([
+      chunkId(DOC_A.docId, 0),
+      chunkId(DOC_A.docId, 1),
+    ]);
+
+    expect(refs).toEqual([
+      {
+        chunk_id: chunkId(DOC_A.docId, 0),
+        doc_id: DOC_A.docId,
+        file_path: 'docs/a.md',
+        collection: 'docs',
+        chunk_index: 0,
+      },
+      {
+        chunk_id: chunkId(DOC_A.docId, 1),
+        doc_id: DOC_A.docId,
+        file_path: 'docs/a.md',
+        collection: 'docs',
+        chunk_index: 1,
+      },
+    ]);
+    // 轻量：没有 text 字段
+    expect(refs[0]).not.toHaveProperty('text');
+  });
+
+  it('不同文档的 chunk 混着查 → 各归各的文件', async () => {
+    const h = harness();
+    await h.seed(DOC_A);
+    await h.seed(DOC_B);
+
+    const refs = await h.manager.resolveChunks([
+      chunkId(DOC_A.docId, 0),
+      chunkId(DOC_B.docId, 0),
+    ]);
+
+    expect(refs.map((ref) => ref.file_path)).toEqual(['docs/a.md', 'docs/b.md']);
+  });
+
+  it('同一个 doc 只查一次历史（10 条快照常常来自 2~3 篇文档）', async () => {
+    const h = harness();
+    await h.seed(DOC_A);
+    let calls = 0;
+    const counting = {
+      listDocuments: h.integrity.listDocuments.bind(h.integrity),
+      listHistoryByDocId: async (docId: string) => {
+        calls += 1;
+        return h.integrity.listHistoryByDocId(docId);
+      },
+      removeRecord: h.integrity.removeRecord.bind(h.integrity),
+      listCollectionStats: h.integrity.listCollectionStats.bind(h.integrity),
+    };
+    const manager = new DocumentManager({
+      integrity: counting,
+      bm25Indexer: h.bm25,
+      imageStorage: h.images,
+      vectorStore: h.store,
+    });
+
+    await manager.resolveChunks([
+      chunkId(DOC_A.docId, 0),
+      chunkId(DOC_A.docId, 1),
+      chunkId(DOC_A.docId, 2),
+    ]);
+
+    expect(calls).toBe(1);
+  });
+
+  it('历史里没有这个 doc → file_path=null（未知来源，不抛错、不编名字）', async () => {
+    const h = harness();
+    await h.seed(DOC_A);
+
+    const refs = await h.manager.resolveChunks([chunkId('ffffffffffffffff', 0)]);
+
+    expect(refs[0]?.file_path).toBeNull();
+    expect(refs[0]?.doc_id).toBe('ffffffffffffffff');
+  });
+
+  it('chunk_id 不合契约（不是「16 位 hex 打头」）→ 全 null，不拿整串去当 doc_id 查', async () => {
+    const h = harness();
+    await h.seed(DOC_A);
+
+    const refs = await h.manager.resolveChunks(['c1', 'docs_一个奇怪的 id']);
+
+    expect(refs.map((ref) => ref.file_path)).toEqual([null, null]);
+    expect(refs.map((ref) => ref.doc_id)).toEqual(['', '']);
+    expect(refs[0]?.chunk_index).toBeNull();
+  });
+});
+

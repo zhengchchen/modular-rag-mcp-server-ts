@@ -38,6 +38,13 @@ export const DEFAULT_PORT = 8501;
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
+/**
+ * `GET /api/chunks/resolve?ids=a,b,c` 一次最多反查多少个 id。
+ * 一条 query trace 的排名快照最多 4 段 × 10 条 = 40 个（去重后更少），200 是宽裕的上限；
+ * 再大就该分页了 —— 与其让 URL 无限长，不如明确拒绝。
+ */
+const MAX_RESOLVE_IDS = 200;
+
 const IngestBodySchema = z.object({
   path: z.string().trim().min(1, 'path 不能为空'),
   collection: z.string().trim().min(1, 'collection 不能为空'),
@@ -101,6 +108,35 @@ export function createDashboardServer(
           return;
         }
         sendJson(res, 200, await backend.deleteDocument(params[0] ?? '', collection));
+      },
+    },
+    {
+      // 课 8 补丁：Query 追踪页把 `chunk_id` 显示成文件名用（**轻量**反查，不取正文）。
+      // ids 走 query 而不是 body：它是纯读操作，且 URL 长度对这种量级（≤40 个）完全够用。
+      method: 'GET',
+      pattern: /^\/api\/chunks\/resolve$/,
+      handle: async ({ url, res }) => {
+        const raw = readOptional(url, 'ids');
+        if (raw === undefined) {
+          sendError(res, 400, 'bad_request', 'GET /api/chunks/resolve 需要 ids 查询参数（逗号分隔）');
+          return;
+        }
+        // 去重 + 去空（`?ids=a,,b` 这种不该算三条）
+        const ids = [...new Set(raw.split(',').map((id) => id.trim()).filter((id) => id !== ''))];
+        if (ids.length === 0) {
+          sendError(res, 400, 'bad_request', 'ids 里没有有效的 chunk_id');
+          return;
+        }
+        if (ids.length > MAX_RESOLVE_IDS) {
+          sendError(
+            res,
+            400,
+            'bad_request',
+            `一次最多反查 ${MAX_RESOLVE_IDS} 个 chunk_id（收到 ${ids.length}）`,
+          );
+          return;
+        }
+        sendJson(res, 200, await backend.resolveChunks(ids));
       },
     },
     {

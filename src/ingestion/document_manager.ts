@@ -86,6 +86,36 @@ export interface CollectionStats {
   readonly last_updated_at: string | null;
 }
 
+/**
+ * chunk 的「来源」信息（Dashboard 把 `chunk_id` 显示成文件名的**轻量**视图，不含正文）。
+ *
+ * `file_path: null` = 反查不到（历史被删 / 老数据 / chunk_id 不合契约）→ 页面显示「未知来源」，
+ * **不编造**一个文件名。
+ */
+export interface ChunkRef {
+  readonly chunk_id: string;
+  /** chunk_id 的第一段（`chunk_id` 不合契约时为空串） */
+  readonly doc_id: string;
+  readonly file_path: string | null;
+  readonly collection: string | null;
+  /** chunk 在文档里的序号（`chunk_id` 中间那段；解析不出 → null） */
+  readonly chunk_index: number | null;
+}
+
+/**
+ * `{doc_id}_{index:04d}_{hash8}` → `{docId, index}`（课 3 C4 的 chunk id 契约）。
+ * 不合契约 → `null`（调用方据此给「未知来源」，而不是把整串当 doc_id 去查）。
+ */
+export function parseChunkId(chunkId: string): { docId: string; index: number | null } | null {
+  const parts = chunkId.split('_');
+  const docId = parts[0] ?? '';
+  if (!/^[0-9a-f]{16}$/.test(docId)) {
+    return null;
+  }
+  const index = /^\d+$/.test(parts[1] ?? '') ? Number(parts[1]) : null;
+  return { docId, index };
+}
+
 export class DocumentManager {
   private readonly integrity: DocumentManagerDeps['integrity'];
   private readonly bm25Indexer: DocumentManagerDeps['bm25Indexer'];
@@ -155,6 +185,55 @@ export class DocumentManager {
       });
     }
     return stats;
+  }
+
+  /**
+   * `chunk_id` → 来源文件名（**轻量反查**，不取正文）。
+   *
+   * 为什么需要它：trace 的排名快照（课 8 契约）只存 `chunk_id` + `score` ——
+   * 正文与 metadata **绝不进** append-only 的 jsonl（那是文件一直变大的上限）。
+   * 页面要显示「这条命中来自哪个文件」，只能拿 id 回来反查。
+   *
+   * 怎么反查：`chunk_id = {doc_id}_{index:04d}_{hash8}` → 第一段就是 doc_id →
+   * 复用 `integrity.listHistoryByDocId`（`substr(file_hash,1,16)`）拿 `file_path` / `collection`。
+   * **同一个 doc 只查一次**：一次检索的 10 条常常来自 2~3 篇文档。
+   *
+   * 反查不到（历史被删 / 老数据 / id 不合契约）→ `file_path: null`（页面显示「未知来源」）。
+   * **不抛错**（列表里有几条查不到，不该让整页打不开）。
+   */
+  async resolveChunks(ids: readonly string[]): Promise<ChunkRef[]> {
+    const historyByDoc = new Map<string, IngestionHistoryRecord[]>();
+    const refs: ChunkRef[] = [];
+
+    for (const chunkId of ids) {
+      const parsed = parseChunkId(chunkId);
+      if (parsed === null) {
+        refs.push({
+          chunk_id: chunkId,
+          doc_id: '',
+          file_path: null,
+          collection: null,
+          chunk_index: null,
+        });
+        continue;
+      }
+
+      let history = historyByDoc.get(parsed.docId);
+      if (history === undefined) {
+        history = await this.integrity.listHistoryByDocId(parsed.docId);
+        historyByDoc.set(parsed.docId, history);
+      }
+      const record = history[0];
+      refs.push({
+        chunk_id: chunkId,
+        doc_id: parsed.docId,
+        file_path: record?.file_path ?? null,
+        collection: record?.collection ?? null,
+        chunk_index: parsed.index,
+      });
+    }
+
+    return refs;
   }
 
   /**

@@ -84,6 +84,8 @@ export function createLocalBackend(options: LocalBackendOptions): DashboardBacke
     deleteDocument: async (docId, collection) =>
       await (await getDocuments()).deleteDocument({ docId, collection }),
 
+    resolveChunks: async (ids) => await (await getDocuments()).resolveChunks(ids),
+
     listTraces: async (query) =>
       await traces.list({
         ...(query.type === undefined ? {} : { type: query.type as never }),
