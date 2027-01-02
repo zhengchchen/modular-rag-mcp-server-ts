@@ -396,6 +396,33 @@ describe('B7.2 · Ollama LLM（本地后端）', () => {
     expect(llm.provider).toBe('ollama');
     expect(llm.model).toBe('qwen2.5:7b');
   });
+
+  /**
+   * `llm.think`（可选，ollama 专用）：思考型模型（qwen3 / deepseek-r1）默认会先想一大段再答，
+   * 实测 qwen3:32b 同一条问题：开思考 **25s**（思考吃满 num_predict）→ `think:false` **2s**。
+   * 我们这条链路（精炼 / 元数据 / 精排 JSON）要的是「快且能解析」，所以本地档关掉它。
+   * 约定：**没配就不发这个键** —— 不改其它（非思考型）模型的默认行为。
+   */
+  it('llm.think 没配时请求体里没有 think 键（不改变模型默认行为）', async () => {
+    const { fetch, requests } = stubFetch(200, OLLAMA_CHAT_RESPONSE);
+    const llm = createOllamaLLM(ollamaSettings(), { fetch });
+
+    await llm.chat([{ role: 'user', content: 'hi' }]);
+
+    expect(Object.hasOwn(requests[0]?.body ?? {}, 'think')).toBe(false);
+  });
+
+  it('llm.think=false 会写进 /api/chat 请求体顶层（关掉思考）', async () => {
+    const { fetch, requests } = stubFetch(200, OLLAMA_CHAT_RESPONSE);
+    const llm = createOllamaLLM(ollamaSettings({ think: false }), { fetch });
+
+    await llm.chat([{ role: 'user', content: 'hi' }]);
+
+    const body = requests[0]?.body as Record<string, unknown>;
+    expect(body['think']).toBe(false);
+    // 它在顶层（不是塞进 options）—— Ollama 的协议如此
+    expect((body['options'] as Record<string, unknown>)['think']).toBeUndefined();
+  });
 });
 
 describe('B7.2 · Ollama 失败路径（连接失败 / 超时 / 服务端错误都要给出可读错误）', () => {

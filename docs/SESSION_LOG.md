@@ -757,4 +757,65 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - **课 9 · Agent Client**（DEV_SPEC 第 7 章）。
 - 仍待办：课 4 metadata 过滤下推、课 7 `llm_judge` 真机验收。
 
+---
+
+## 2027-01-02 · 会话 16：把本地档的 LLM 换成 qwen3:32b（+ `llm.think` 开关）
+
+### 用户问的两件事
+
+1. 现在的上传/摄取链路里**哪些步骤真的在调模型**？
+2. 本机 Ollama 装了 `qwen3:32b` + `bge-m3`，切到本地模型。
+
+### 答 1：只有 **embedding 是必需路径上的真模型**
+
+| 阶段 | 调模型？ | 云端档（`settings.yaml`+`settings.local.yaml`） | 本地档（`settings.ollama.yaml`） |
+|---|---|---|---|
+| integrity / load / split | ❌ | — | — |
+| `chunk_refiner`（LLM 精炼） | ⚙️ `use_llm` | deepseek-flash（**开**） | qwen3:32b（关） |
+| `metadata_enricher`（title/summary/tags） | ⚙️ `use_llm` | deepseek-flash（**开**） | qwen3:32b（关） |
+| `image_captioner`（图片描述） | ⚙️ `enabled` | deepseek-flash vision（**开**） | 无 VL，关 |
+| **dense embedding** | ✅ 必用 | BAAI/bge-m3（siliconflow） | **bge-m3（ollama）** |
+| sparse(BM25) / store | ❌ | — | — |
+
+**关键发现**：默认 `pnpm dashboard`（不加 `--settings`）读的是 `settings.yaml` + `settings.local.yaml`
+—— 也就是**上传摄取其实一直在用云端**（精炼+元数据+图片描述全开，embedding 走 siliconflow）。
+想全本地：`pnpm dashboard --settings config/settings.ollama.yaml`（数据根 `data/local/`，与云端互不污染）。
+
+### 答 2：切本地 LLM —— qwen3 必须先关思考
+
+`qwen2.5:7b` 已经不在 `ollama list` 里（用户换成了 `qwen3:32b`），不换模型的话每个 LLM 调用都会 `model not found`。
+
+实测同一条问题（`curl /api/chat`）：
+
+| 配置 | 耗时 | 现象 |
+|---|---|---|
+| 默认（思考开） | **25 s** | `message.thinking` 一大段，思考把 `num_predict` 吃满，正文被截断 |
+| `think: false` | **2 s** | `eval_count=27`，正文干净 |
+
+改动（**零破坏**）：
+
+| 文件 | 改了什么 |
+|---|---|
+| `src/core/settings.ts` | `LlmSettingsSchema` 加**可选** `think: boolean`（带长注释：只有 ollama 用） |
+| `src/libs/llm/ollama_llm.ts` | `cfg.think` 存在时写进 `/api/chat` **顶层**（`options` 之外）；**没配就不发这个键** |
+| `tests/unit/llm-providers-smoke.test.ts` | +2 条：没配 → body 里没有 `think` 键；`think:false` → 顶层 `think=false` 且不进 `options` |
+| `config/settings.ollama.yaml` | `llm.model: qwen3:32b`、`llm.think: false`；注释里写清各开关的真实耗时 |
+
+### 真机验证（`config/settings.ollama.yaml`，qwen3:32b + think:false）
+
+| 场景 | 结果 |
+|---|---|
+| `pnpm query`（LLM 精排） | `rerank_backend: llm`、`fallback: false`、总 **47.0 s**（`rerank.rank` 46.8 s 含 30 GB 权重冷加载）；`dense.embed` 141 ms |
+| `pnpm ingest`（关精炼/元数据，lesson-00.md 8 chunk） | **0.42 s**（`dense_encoder` 313 ms / `bm25_upsert` 3 ms） |
+| `pnpm ingest`（**开**精炼+元数据，同文件） | **255.0 s**：`chunk_refiner` 175.9 s（8 次 chat、0 回退 ≈ **22 s/chunk**）、`metadata_enricher` 78.8 s（8 次 ≈ **10 s/chunk**）；`chunk_count` 仍是 8（与关着时一致） |
+| `llama-server print_timing` | `n_gen=377, tg=14.97 t/s` → 32B Q4 在这台机器约 **15 tok/s** |
+
+> 结论写进 `docs/LOCAL_MODEL.md` §4.2：**冷启动 >> 推理**（30 GB 权重加载几十秒），
+> 且**输出长度决定成本**（精炼要吐整段正文 → 22 s/chunk；元数据只吐一行 JSON → 10 s/chunk）。
+> 因此本地档 `use_llm` 保持 `false` 是对的默认。
+
+### 下一步
+
+- 课 9 · Agent Client（DEV_SPEC 第 7 章）。
+
 

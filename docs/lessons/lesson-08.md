@@ -134,8 +134,9 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 
 ## 五、实测（2027-01-02）
 
-- `pnpm test`（默认、离线）→ **80 files（74 passed / 6 skipped）/ 1005 tests（996 passed / 9 skipped）**，EXIT=0
-  （含切片 10 的 16 条 upload 单测 + 8 条 upload HTTP 集成用例、切片 11 的 12 条 jobStore 单测）。
+- `pnpm test`（默认、离线）→ **80 files（74 passed / 6 skipped）/ 1007 tests（998 passed / 9 skipped）**，EXIT=0
+  （含切片 10 的 16 条 upload 单测 + 8 条 upload HTTP 集成用例、切片 11 的 12 条 jobStore 单测、
+  `llm.think` 的 2 条透传断言）。
 - `pnpm typecheck` → 0 错；`pnpm typecheck:web` → 0 错（Node 侧与浏览器侧两份 tsconfig）。
 - `pnpm web:build` → `web/dist`（`index.html` 0.41 kB / CSS 4.35 kB / JS 1,099.64 kB，gzip 346.62 kB）。
 - 真机烟测（`pnpm dashboard --port 8611 --settings config/settings.ollama.yaml`）：

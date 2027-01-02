@@ -9,7 +9,7 @@
 #
 # 前提：本机 Ollama 已起（http://localhost:11434），且已 pull 两个模型：
 #   ollama pull bge-m3        # embedding，1024 维
-#   ollama pull qwen2.5:7b    # LLM（精炼 / 元数据 / LLM rerank / LLM-as-judge）
+#   ollama pull qwen3:32b     # LLM（精炼 / 元数据 / LLM rerank / LLM-as-judge）
 # 拉不下来（如报 "redirect target not allowed … non-public 198.18.0.58"）= 代理 fake-IP 挡了 SSRF 校验，
 # 解法与完整操作手册见 docs/LOCAL_MODEL.md。
 #
@@ -20,14 +20,20 @@
 #  3. 语料集合用 `local`（而不是 cloud 那套 `corpus` / `golden`）。
 # 注意：loadSettings 只合并同名的 `*.local.yaml`（即 config/settings.ollama.local.yaml），
 # 所以本文件和 config/settings.local.yaml（云端凭据）互不影响。
+#
+# ⚠️ qwen3 是**思考型模型**：默认「先想一大段再答」。实测同一条问题
+#    开思考 25s（思考把 num_predict 吃满、正文被截断）→ think:false **2s**。
+#    本文件的每个 LLM 调用点（精炼 / 元数据 / 精排 JSON）都要「快 + 能解析」→ 关掉思考。
 # =============================================================================
 
 llm:
   provider: ollama
-  model: qwen2.5:7b
+  model: qwen3:32b
   base_url: http://localhost:11434
   temperature: 0
   max_tokens: 4096
+  think: false                # 关掉 qwen3 的思考（ollama 顶层参数 think）；删掉它就回到模型默认
+
 
 embedding:
   provider: ollama
@@ -60,7 +66,9 @@ retrieval:
   b: 0.75
 
 rerank:
-  # 本地模型跑 LLM rerank 不要钱、不加延迟到外网；小模型解析失败会**回退到融合排序**（fallback=true）
+  # 本地模型跑 LLM rerank 不要钱；输出解析失败会**回退到融合排序**（fallback=true）
+  # 实测（qwen3:32b + think:false，10 条候选）：首次含加载模型 47s（rerank.rank 46.8s），
+  # 权重热着时是秒级 —— 冷启动成本远大于推理本身。
   # 想只看 RRF 融合顺序（不调 LLM）：`--no-rerank`，或把这里改成 none
   backend: llm
   top_k: 5
@@ -85,11 +93,16 @@ ingestion:
   splitter: recursive
   batch_size: 100
   chunk_refiner:
-    use_llm: false              # 本地 7B 也能开，但每个 chunk 一次 chat → 慢（约 5~15s / chunk）
-  metadata_enricher:
+    # 默认关：省时间。想开就改 true（**每个 chunk 一次 chat**）。
+    # 实测（qwen3:32b + think:false，8 chunk 的 lesson-00.md）：精炼 175.9s ≈ **22s / chunk**
+    #（因为要「吐出整段清洗后的正文」，输出长度 ≈ 输入），元数据增强 78.8s ≈ **10s / chunk**（输出短 JSON）。
+    # 整条 ingest：关着 0.42s → 全开 255s（约 600 倍）。fallback 0 次（模型输出能解析）。
+    # 解析/调用失败会自动回退规则版（chunk metadata 里 `refined_by` / `refine_fallback_reason` 可见）。
     use_llm: false
+  metadata_enricher:
+    use_llm: false              # 同上；开了以后 `title/summary/tags` 由模型生成（`enriched_by: llm`）
   image_captioning:
-    enabled: false
+    enabled: false              # 本地没有 VL 模型；要试就先 pull 一个再打开 vision 段（见文件上方注释）
   paths:
     images_dir: ./data/local/images
     bm25_dir: ./data/local/bm25

@@ -72,6 +72,9 @@ export class OllamaLLM extends BaseLLM {
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
       // 非流式：本项目一次要完整回答（流式留给以后）
       stream: false,
+      // 思考型模型（qwen3 / deepseek-r1）默认「先想再答」，实测 qwen3:32b 开思考 25s vs 关 2s。
+      // 注意它在**顶层**（不是 options 里）；没配就不发这个键 → 非思考型模型行为不变。
+      ...(this.cfg.think === undefined ? {} : { think: this.cfg.think }),
       options: {
         // 注意参数名与 OpenAI 不同：max_tokens → num_predict
         temperature: options?.temperature ?? this.cfg.temperature,

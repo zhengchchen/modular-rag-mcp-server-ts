@@ -186,13 +186,16 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | store 加 **generation 守卫**（重起任务后丢弃旧任务迟到响应；旧任务若还在 `launch()` 就被顶掉则**根本不 fetch**）；`sessionStorage` 记 job_id 支持刷新接上（已结束/服务端重启过 → 不显示陈旧结果、静默清 key） | 迟到响应覆盖新状态是这类自研 store 的经典坑；刷新后显示旧结果会弹假「摄取完成」 |
 | 2027-01-02 | 新增 `web/src/components/JobIndicator.tsx`：头部常驻「谁在跑 + 百分比 + 阶段 + 查看」；**完成/失败 toast 收敛到这里**（按 `${id}:${status}` 去重），页面 effect 只留数据刷新 | 页面没挂载时也该收到提示；原来 toast 在页面里 → 切走就收不到、也没地方显示进度 |
 | 2027-01-02 | 前端**默认值不写死**（`collection` 初始 `''` → 加载后取第一个已有集合兜一次，`defaultedRef` 防重复兜；空则禁用提交）；集合选择器抽 `CollectionPicker` 两张卡片共用同一 state | 用户报「上传默认进 docs 且没得选」：`useState('docs')` 会在用户不知情时**新建集合**；默认值不该产生看不见的副作用 |
+| 2027-01-02 | `llm` 段新增**可选** `think: boolean`（目前只有 ollama 后端用）：写进 `/api/chat` **顶层**（不是 `options`），**没配就不发这个键** | qwen3/deepseek-r1 默认先思考：实测 qwen3:32b 同一问题开思考 **25s**（思考吃满 `num_predict`、正文截断）→ `think:false` **2s**。本链路四个 LLM 调用点（精炼/元数据/精排 JSON/LLM-judge）要「快 + 能解析」；不配就发的等价物是「改所有非思考模型的行为」，不能那么干 |
+| 2027-01-02 | 本地档 `config/settings.ollama.yaml` 的 LLM 换成 **`qwen3:32b` + `think: false`**（原来写的 `qwen2.5:7b` 已不在 `ollama list` 里） | 模型没了 → 任何 LLM 调用都是 `model not found`；32B 在这台机器上 `tg ≈ 15 t/s`（`llama-server print_timing`），所以精炼（要吐整段正文）慢、生成短 JSON 的元数据/精排可接受 |
+| 2027-01-02 | 本地档 `chunk_refiner.use_llm` / `metadata_enricher.use_llm` **保持 false**，只在注释里写清「开了以后每个 chunk 一次 chat + 实测耗时」 | 32B 上精炼一块要十几到几十秒，100 chunk 的语料就是一个小时级任务；默认必须快，慢是显式选择 |
 
 ## 7. 环境注意
 
 - Node **v24.14.0**；`promptfoo`（选做评估）要求 ≥24.15，用到时再升级。
 - pnpm 10 默认拦截依赖 build scripts（`esbuild@0.28.2` 被忽略，目前不影响 vitest；报错时 `pnpm approve-builds`）。
 - `DEV_SPEC.md` 里 7 个 `✅` 是**原项目**的进度标记，不代表本仓库进度；本仓库进度只看 `LEARNING_PLAN.md` 第 7 节。
-- 本机 Ollama 0.40.26 + 已装 `bge-m3`（embedding 1024 维）/ `qwen2.5:7b`（LLM）。**系统代理是 Clash（127.0.0.1:7897，fake-IP 模式）**：
+- 本机 Ollama 0.40.26 + 已装 `bge-m3`（embedding 1024 维）/ `qwen3:32b`（LLM，思考型 → 配置里 `llm.think: false`；`qwen2.5:7b` 已卸载）。**系统代理是 Clash（127.0.0.1:7897，fake-IP 模式）**：
   `ollama pull` 会因 SSRF 校验报 `redirect target not allowed … non-public 198.18.0.x`，拉模型要用「走代理的临时 `ollama serve` + `/api/pull`」，见 `docs/LOCAL_MODEL.md` 第 2 节。
 - `run_commands` 的 shell 集成仍坏（exit 130 + 回放旧屏），且工具会向前台进程发 SIGINT：长任务要用
   `nohup sh /tmp/x.sh > /tmp/out.txt 2>&1 & disown`，且脚本里加 `trap '' INT`，结果用 `read_files` 读 `/tmp/out.txt`。

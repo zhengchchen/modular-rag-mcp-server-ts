@@ -27,6 +27,14 @@ const LlmSettingsSchema = z.object({
   api_version: z.string().optional(),
   temperature: z.number().min(0).max(2).default(0),
   max_tokens: z.number().int().positive().default(4096),
+  /**
+   * **思考型模型的开关（可选项，目前只有 ollama 后端会用它）**。
+   * qwen3 / deepseek-r1 这类模型默认「先想一大段再答」：实测 qwen3:32b 同一条问题
+   * 开思考 25s（思考把 `num_predict` 吃满）→ `think:false` 2s。
+   * 本项目的 LLM 调用点（精炼 / 元数据 / 精排 JSON / LLM-as-judge）要的是「快 + 能解析」，
+   * 所以本地档配 `think: false`。**不配 = 不发给服务端**，非思考型模型的行为完全不变。
+   */
+  think: z.boolean().optional(),
 });
 
 const EmbeddingSettingsSchema = z.object({
