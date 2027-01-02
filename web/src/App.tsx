@@ -24,6 +24,7 @@ import { IngestionManagerPage } from './pages/IngestionManagerPage';
 import { IngestionTracesPage } from './pages/IngestionTracesPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { QueryTracesPage } from './pages/QueryTracesPage';
+import { JobIndicator } from './components/JobIndicator';
 
 type PageKey = 'overview' | 'browser' | 'ingest' | 'ingest-traces' | 'query-traces' | 'eval';
 
@@ -57,6 +58,11 @@ export function App(): ReactElement {
 
   const current = PAGES.find((item) => item.key === page) ?? PAGES[0]!;
 
+  const navigate = (key: PageKey): void => {
+    window.location.hash = `#/${key}`;
+    setPage(key);
+  };
+
   return (
     <ConfigProvider locale={zhCN}>
       <AntdApp>
@@ -71,8 +77,7 @@ export function App(): ReactElement {
               selectedKeys={[current.key]}
               items={PAGES.map((item) => ({ key: item.key, icon: item.icon, label: item.label }))}
               onClick={({ key }) => {
-                window.location.hash = `#/${key}`;
-                setPage(key as PageKey);
+                navigate(key as PageKey);
               }}
             />
           </Layout.Sider>
@@ -81,6 +86,8 @@ export function App(): ReactElement {
               <Typography.Title level={4} className="app-title">
                 {current.label}
               </Typography.Title>
+              {/* 切片 11：后台任务指示器 —— 切到别的页面也能看到谁在跑、跑到哪 */}
+              <JobIndicator onOpen={(kind) => navigate(kind === 'evaluation' ? 'eval' : 'ingest')} />
             </Layout.Header>
             <Layout.Content className="app-content">{current.render()}</Layout.Content>
           </Layout>

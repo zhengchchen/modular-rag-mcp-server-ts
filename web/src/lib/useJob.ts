@@ -1,15 +1,31 @@
 /**
- * 课 8 · 长任务轮询（`POST` 起任务 → 轮询 `GET /api/jobs/:id`）
+ * 课 8 · 长任务轮询的 React 胶水（`POST` 起任务 → 轮询 `GET /api/jobs/:id`）
  *
- * 为什么是轮询而不是 SSE：见 `src/dashboard/jobs.ts` 的说明 —— 轮询实现简单、断线无状态。
- * 这里把它包成一个 hook，两个页面（Ingestion 管理 / 评估面板）共用一份轮询逻辑。
+ * **切片 11 起，状态不再放在组件里**：真正的轮询归 `jobStore`（模块单例），
+ * 这里只是 `useSyncExternalStore` 的薄包装。于是「切路由」= 组件卸载，
+ * 但 store 的定时器还在跑，回来时进度条原样接着（用户报的 bug 就修在这）。
+ *
+ * 两个页面各订阅自己的 kind：`useJob('ingest')` / `useJob('evaluation')` —— 互不串台。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { api } from '../api';
 import type { JobSnapshot } from '../types';
+import { createJobStore, type JobKind, type JobStates, type JobStore } from './jobStore';
 
-const POLL_INTERVAL_MS = 800;
+/** 生产用单例：轮询走 `api.job`，job_id 记在 sessionStorage（刷新也能接上） */
+export const jobStore: JobStore = createJobStore({
+  fetchJob: (jobId) => api.job(jobId),
+  ...(typeof globalThis.sessionStorage === 'undefined'
+    ? {}
+    : { storage: globalThis.sessionStorage }),
+});
+
+// 页面（重新）加载：把上次没跑完的任务接上。
+// 只在浏览器里跑 —— node 单测 import 本文件时不会发请求。
+if (typeof window !== 'undefined') {
+  void jobStore.resume();
+}
 
 export interface UseJob {
   readonly job: JobSnapshot | null;
@@ -19,65 +35,20 @@ export interface UseJob {
   readonly reset: () => void;
 }
 
-export function useJob(): UseJob {
-  const [job, setJob] = useState<JobSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const aliveRef = useRef(true);
-
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
-
-  const poll = useCallback((jobId: string) => {
-    const tick = async (): Promise<void> => {
-      try {
-        const snapshot = await api.job(jobId);
-        if (!aliveRef.current) {
-          return;
-        }
-        setJob(snapshot);
-        if (snapshot.status === 'running') {
-          timerRef.current = setTimeout(() => void tick(), POLL_INTERVAL_MS);
-        }
-      } catch (caught) {
-        if (aliveRef.current) {
-          setError((caught as Error).message);
-        }
-      }
-    };
-    void tick();
-  }, []);
-
+export function useJob(kind: JobKind): UseJob {
+  const slot = useSyncExternalStore(jobStore.subscribe, () => jobStore.getSnapshot()[kind]);
   const start = useCallback(
-    async (launch: () => Promise<{ job_id: string }>): Promise<void> => {
-      setError(null);
-      setJob(null);
-      try {
-        const { job_id: jobId } = await launch();
-        poll(jobId);
-      } catch (caught) {
-        setError((caught as Error).message);
-      }
-    },
-    [poll],
+    (launch: () => Promise<{ job_id: string }>): Promise<void> => jobStore.start(kind, launch),
+    [kind],
   );
+  const reset = useCallback((): void => jobStore.reset(kind), [kind]);
 
-  const reset = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-    }
-    setJob(null);
-    setError(null);
-  }, []);
+  return { job: slot.job, error: slot.error, start, reset };
+}
 
-  return { job, error, start, reset };
+/** 头部指示器用：两个 kind 都看（在别的页面也能知道后台在忙什么） */
+export function useJobStates(): JobStates {
+  return useSyncExternalStore(jobStore.subscribe, jobStore.getSnapshot);
 }
 
 /** 进度百分比（阶段内 current/total；没有事件时 0） */

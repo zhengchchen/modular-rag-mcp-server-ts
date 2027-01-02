@@ -708,4 +708,53 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - **课 9 · Agent Client**（DEV_SPEC 第 7 章）：TS 写 tool-calling 循环，Fake LLM 也能测。
 - 上传的 v2：上传进度条（要 `XMLHttpRequest`）、多文件（要 multipart 或多次请求）、`uploads_dir` 的回收策略。
 
+---
+
+## 2027-01-02 · 会话 15：课 8 切片 11 —— 修两个「真用起来才发现」的问题
+
+### 用户报的两条
+
+1. **上传默认摄入到 `docs`，且没给可选项**；
+2. **切换路由后摄入进度条消失**（任务还在跑，但页面没了）。
+
+### 根因 & 修法
+
+| 问题 | 根因 | 修法 |
+|---|---|---|
+| 默认 `docs` | `useState('docs')` 写死默认值；集合选择器只长在**另一张卡片**里 → 看不见 | `useState('')` + 加载后取「第一个已有集合」兜一次（`defaultedRef`）；抽 `CollectionPicker` 两张卡片共用同一 state；集合为空时按钮 disabled |
+| 进度条消失 | job 状态 + 轮询定时器都在**组件**里（`useState` + `useEffect`）→ 切路由 = 卸载 | 搬到**模块单例 store**（`web/src/lib/jobStore.ts`）+ `useSyncExternalStore`；按 `kind` 分槽；`sessionStorage` 记 job_id（刷新可接上） |
+
+顺带：头部新增 `JobIndicator`（任何页面都能看到后台任务 + 百分比 + 阶段，点「查看」跳转），
+「完成/失败」toast 从页面 effect 收敛到指示器（页面没挂载也收得到，按 `${id}:${status}` 去重）。
+
+### 提交
+
+| 内容 | 提交 |
+|---|---|
+| `fix: 课 8 切片 11 · 上传可选目标集合 + 任务状态搬到 jobStore（切路由/刷新不丢进度）` | 本会话收口提交 |
+
+### 验证
+
+- `pnpm test` → **80 files（74 passed / 6 skipped）/ 1005 tests（996 passed / 9 skipped）**；`typecheck` + `typecheck:web` 0 错；`web:build` OK。
+- 新增 `tests/unit/job-store.test.ts` **12 条**（node 环境 + 假定时器）：
+  轮询/到 succeeded 停 / fetch 抛错 / launch 抛错 / 引用稳定（另一 kind 不换引用）/ 订阅与取消 /
+  generation 竞态 / 旧任务在 launch 阶段就被顶掉则**不发 fetch** / reset 清定时器+storage /
+  resume（还在跑就接上、早结束不显示、服务端没这个 job 静默清）/ 无 storage 也能跑。
+- 真机（`config/settings.ollama.yaml`）：构建产物里能搜到 `先选目标集合`、`rag.dashboard.job.`；
+  显式指定集合上传+摄取 → `smoke2`（2 chunk / 9 图，2.17s）；`GET /api/collections` 里**没有多出 `docs`**；
+  删除 `smoke2` 文档 `complete: true`（vector 2 / bm25 2 / images 9 / history 1），uploads 目录清空。
+
+### 过程中的一个自我纠正
+
+- generation 竞态那条测试先写错了：mock 按**调用次序**返回（第 1 次给慢 promise），
+  但 store 的行为是「第 2 次 `start` 在 `await launch()` 期间就把 generation 推上去 →
+  **旧任务根本不会去 fetch**」→ 慢 promise 落到了 job-2 上 → `await start(#2)` 死等 → 测试 30s 超时。
+  改成**按 jobId 区分** + 一个宏任务保证 job-1 的 fetch 先发出去，并补了一条
+  「旧任务被顶掉就不发 fetch」的测试。**是测试写错，不是实现错**（实现反而更省请求）。
+
+### 下一步
+
+- **课 9 · Agent Client**（DEV_SPEC 第 7 章）。
+- 仍待办：课 4 metadata 过滤下推、课 7 `llm_judge` 真机验收。
+
 

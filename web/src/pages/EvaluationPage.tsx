@@ -4,7 +4,7 @@
  * 与 `pnpm evaluate` 走**同一个函数**（`runEvaluation`）：起任务 → 轮询 → 指标表 + 阈值判定 + 逐样本明细；
  * 下面还有**历史趋势**（读 `trace_type=evaluation` 的 trace meta 里的 `metrics` —— 课 8 切片 2 起才有）。
  */
-import { Alert, App, Button, Card, Form, Input, Progress, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Progress, Space, Switch, Table, Tag, Typography } from 'antd';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -34,8 +34,8 @@ function asEvalResult(value: unknown): EvalResult | null {
 }
 
 export function EvaluationPage(): ReactElement {
-  const { message } = App.useApp();
-  const { job, error: jobError, start } = useJob();
+  // 切片 11：状态归 `jobStore`（切路由/刷新都不丢）；完成提示在头部 `JobIndicator`
+  const { job, error: jobError, start } = useJob('evaluation');
   const [collection, setCollection] = useState('');
   const [testSetPath, setTestSetPath] = useState('');
   const [useRerank, setUseRerank] = useState(true);
@@ -56,9 +56,8 @@ export function EvaluationPage(): ReactElement {
   useEffect(() => {
     if (job?.status === 'succeeded') {
       void reloadHistory();
-      void message.success('评估完成');
     }
-  }, [job?.status, job?.id, reloadHistory, message]);
+  }, [job?.status, job?.id, reloadHistory]);
 
   const result = asEvalResult(job?.result);
 

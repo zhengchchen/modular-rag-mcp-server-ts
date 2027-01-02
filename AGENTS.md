@@ -181,6 +181,11 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | **上传只落盘、摄取仍走 `POST /api/ingest {path}`**（两个接口；页面合成「上传并摄取」按钮） | 复用 F5 进度 / 幂等跳过 / 任务轮询；传坏了能单独重试，不用重传 5MB |
 | 2027-01-02 | 上传安全四条：文件名不入路径（落盘 `{sha256 前12位}-{净化 basename}`，兜底断言 `dirname(finalPath) === dir`）/ 扩展名白名单 = `supportedExtensions()` / 边读边计数（超限删 `.tmp` + 413 + `req.resume()`）/ sha256 前缀内容寻址（同名同内容幂等） | 穿越在结构上不存在；白名单把「解析不了的文件」拦在花钱之前 |
 | 2027-01-02 | 新增 `ingestion.paths.uploads_dir`（默认 `./data/uploads`，**zod 带 default** 所以老配置不破）；`UploadService` 构造里 `resolve(dir)` | 真机烟测踩过：配置写相对路径 `./data/uploads`，`join` 规范化掉 `./` 后 `startsWith(dir)` 恒 false → 上传永远 400。**别用 `startsWith` 判越界**（同前缀兄弟目录也放行） |
+| 2027-01-02 | 长任务状态搬出组件：**模块单例 `jobStore`（`web/src/lib/jobStore.ts`）+ `useSyncExternalStore`**，按 `kind` 分槽；`useJob(kind)` 只是薄包装 | 用户报「切路由进度条消失」：job 存在组件 `useState` + 轮询在 `useEffect` → 切路由=卸载，状态与定时器一起没。任务生命周期比页面渲染长，就不该住在组件里。不引 zustand：一个快照+通知 40 行够 |
+| 2027-01-02 | `getSnapshot()` **必须引用稳定**：状态是不可变 record，只替换被改的那个 kind 槽位 | `useSyncExternalStore` 靠引用比对决定重渲染；引用每次都新 → 死循环。另一个 kind 保持原引用 → 另一页不白重渲染（有测试钉住） |
+| 2027-01-02 | store 加 **generation 守卫**（重起任务后丢弃旧任务迟到响应；旧任务若还在 `launch()` 就被顶掉则**根本不 fetch**）；`sessionStorage` 记 job_id 支持刷新接上（已结束/服务端重启过 → 不显示陈旧结果、静默清 key） | 迟到响应覆盖新状态是这类自研 store 的经典坑；刷新后显示旧结果会弹假「摄取完成」 |
+| 2027-01-02 | 新增 `web/src/components/JobIndicator.tsx`：头部常驻「谁在跑 + 百分比 + 阶段 + 查看」；**完成/失败 toast 收敛到这里**（按 `${id}:${status}` 去重），页面 effect 只留数据刷新 | 页面没挂载时也该收到提示；原来 toast 在页面里 → 切走就收不到、也没地方显示进度 |
+| 2027-01-02 | 前端**默认值不写死**（`collection` 初始 `''` → 加载后取第一个已有集合兜一次，`defaultedRef` 防重复兜；空则禁用提交）；集合选择器抽 `CollectionPicker` 两张卡片共用同一 state | 用户报「上传默认进 docs 且没得选」：`useState('docs')` 会在用户不知情时**新建集合**；默认值不该产生看不见的副作用 |
 
 ## 7. 环境注意
 

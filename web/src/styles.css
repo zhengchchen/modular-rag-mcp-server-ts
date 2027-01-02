@@ -27,6 +27,11 @@
   margin: 0 !important;
 }
 
+/* 头部右侧「后台任务」指示器（切片 11）：跑任务时切到别的页面也看得见进度 */
+.app-job-indicator {
+  margin-left: auto;
+}
+
 .app-content {
   padding: 16px 24px 32px;
   background: #f5f5f5;

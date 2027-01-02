@@ -134,8 +134,8 @@ src/dashboard/server/backend.ts    ← 生产实现：按 settings 懒造客户�
 
 ## 五、实测（2027-01-02）
 
-- `pnpm test`（默认、离线）→ **79 files（73 passed / 6 skipped）/ 993 tests（984 passed / 9 skipped）**，EXIT=0
-  （含切片 10 的 16 条 upload 单测 + 8 条 upload HTTP 集成用例）。
+- `pnpm test`（默认、离线）→ **80 files（74 passed / 6 skipped）/ 1005 tests（996 passed / 9 skipped）**，EXIT=0
+  （含切片 10 的 16 条 upload 单测 + 8 条 upload HTTP 集成用例、切片 11 的 12 条 jobStore 单测）。
 - `pnpm typecheck` → 0 错；`pnpm typecheck:web` → 0 错（Node 侧与浏览器侧两份 tsconfig）。
 - `pnpm web:build` → `web/dist`（`index.html` 0.41 kB / CSS 4.35 kB / JS 1,099.64 kB，gzip 346.62 kB）。
 - 真机烟测（`pnpm dashboard --port 8611 --settings config/settings.ollama.yaml`）：
@@ -273,4 +273,87 @@ DELETE /api/documents/<doc_id>?collection=uploadtest → 四处（向量/BM25/�
 - **上传进度条**：现在只有一个 loading；要百分比得换 `XMLHttpRequest`（`fetch` 拿不到上传进度）。
 - **多文件 / 分片续传**：现在一次一个文件；多文件要 `multipart` 或多次请求。
 - **上传目录清理**：`uploads_dir` 只进不出（页面删文档不会删上传的源文件）—— 要不要联动删是策略问题（同一份文件可能被多个集合共用）。
+
+---
+
+## 十、切片 11：两个「真用起来才发现」的问题
+
+> 用户反馈的两条，都是**功能能跑但不好用**的那类 bug —— 单测抓不到，得自己当用户点一遍。
+> 记在这里是因为它们各对应一个 React 概念：**受控默认值** 与 **状态归属**。
+
+### 问题 ①：上传「默认摄入到 docs」，而且没得选
+
+**症状**：点「上传并摄取」，页面上从没出现过集合选项，文档却进了 `docs`。
+真机日志直接照出来了：
+
+```json
+{"message":"ingestion 开始","file_path":".../data/uploads/90e0701ba038-….pdf","collection":"docs"}
+```
+
+**根因**：`const [collection, setCollection] = useState('docs')` —— 默认值写死，而且集合选择器只长在
+**下面**那张「触发摄取」卡片里，用户在上传卡片里根本看不见它。
+
+**修法**（两处）：
+1. 默认值**不写死**：`useState('')`，加载完集合列表后取「第一个已有集合」兜一次
+   （用 `defaultedRef` 保证只兜一次，之后用户清空就尊重他的清空）；
+   一个集合都没有就留空 + 按钮变灰「先选目标集合」——
+   **不替用户创建一个他不知道的集合**，这是纪律不是洁癖。
+2. 集合选择器抽成 `CollectionPicker`，**两张卡片各放一份、共用同一份 `collection` state**
+   （上面改了下面跟着变），并且两个提交按钮在集合为空时 disabled。
+
+### 问题 ②：切换到别的路由，摄入进度条消失
+
+**症状**：进度条只在 Ingestion 管理页有；切去「Query 追踪」再回来，进度条空了 —— 而任务还在跑。
+
+**根因**：`useJob()` 把 job 存在**组件自己的 `useState`** 里，轮询定时器也在组件的 `useEffect` 里。
+`App.tsx` 按 hash 渲染单页 → 切路由 = **组件卸载** → 状态与定时器一起没了。
+本质上搞错了**状态归属**：一个跑 30s 的任务，生命周期比任何一次页面渲染都长。
+
+**修法**：把「谁在轮询、现在跑到哪」搬到**模块级 store**（`web/src/lib/jobStore.ts`），
+组件只订阅（`useSyncExternalStore`）。不引 zustand/redux —— 需求只有「一个可变快照 + 通知」，40 行够用。
+
+```
+store: { ingest: {job,error}, evaluation: {job,error} }  ← 按 kind 分槽（两页互不串台）
+        ↑ subscribe / getSnapshot / start(kind, launch) / reset(kind) / resume()
+```
+
+三个必须注意的点（都有单测钉住）：
+1. **`getSnapshot()` 引用必须稳定**（否则 `useSyncExternalStore` 会死循环）→ 状态是**不可变 record**，
+   只换被改的那个槽位；另一个 kind 的槽位保持原引用（另一个页面不白重渲染）。
+2. **generation 守卫**：重新起任务后，旧任务**迟到的响应**不能覆盖新状态
+   （`bump(kind)` 一次，`refresh` 回来先比对代数，不一致就丢）。
+   顺带：旧任务若还在 `launch()` 阶段就被顶掉，它**根本不会去 fetch**（不浪费请求）。
+3. **`sessionStorage` 记 job_id** → 刷新页面也能接上还在跑的任务；
+   但如果那个 job **已经结束/服务端重启过**，就不显示陈旧结果、静默清掉 key
+   （否则刷新会弹一次假「摄取完成」）。
+
+**顺带两件收尾**：
+- 新增 `web/src/components/JobIndicator.tsx`：头部常驻显示「谁在跑 + 百分比 + 当前阶段」，
+  点「查看」跳到对应页面 —— 用户在**任何**页面都能看到后台在忙什么；
+- 「任务完成/失败」的 toast 从页面 effect **收敛到指示器**（页面没挂载时也该收到提示，且只弹一次）。
+
+### 代码位置（切片 11）
+
+| 文件 | 改动 |
+|---|---|
+| `web/src/lib/jobStore.ts`（新） | `createJobStore`（分槽状态 / 订阅 / 轮询 / generation / resume）+ `jobStorageKey` |
+| `web/src/lib/useJob.ts`（重写） | `useJob(kind)` = `useSyncExternalStore` 薄包装；`jobStore` 单例（`api.job` + `sessionStorage`）；`useJobStates()` 给指示器用 |
+| `web/src/components/JobIndicator.tsx`（新） | 头部后台任务指示器 + 完成/失败 toast（按 `${id}:${status}` 去重） |
+| `web/src/App.tsx` | Header 挂 `<JobIndicator onOpen={…}>`；抽出 `navigate(key)` |
+| `web/src/pages/IngestionManagerPage.tsx` | `useJob('ingest')`；`CollectionPicker` 两处共用；默认集合改成「第一个已有集合」；完成 toast 移走 |
+| `web/src/pages/EvaluationPage.tsx` | `useJob('evaluation')`；完成 toast 移走（不再 import `App`） |
+| `tests/unit/job-store.test.ts`（新） | 12 条：轮询/停止/错误 / 引用稳定 / 竞态 / reset / 刷新恢复 / 无 storage |
+
+### 真机确认（`config/settings.ollama.yaml`）
+
+- 构建产物里能搜到 `先选目标集合` / `rag.dashboard.job.`（说明新前端真的进包了）；
+- 显式指定集合上传 + 摄取 → `smoke2`（2 chunk / 9 图，2.17s succeeded）；
+  `GET /api/collections` 里只有 `local` 与 `smoke2` —— **没有多出一个 `docs`**；
+- 删除 `smoke2` 文档：`vector 2 / bm25 2 / images 9 / history 1`，`complete: true`；uploads 目录清空。
+
+### 面试题速览（详见 `docs/INTERVIEW_QA.md` 课 8 Q7）
+
+- 为什么 `useState` 存的任务状态切路由会丢？状态该归谁？
+- `useSyncExternalStore` 是干什么的？为什么 `getSnapshot` 必须引用稳定？
+- 长任务状态放模块单例，代价是什么？（不随路由销毁 → 要自己管清理；服务端 job 表重启即失）
 

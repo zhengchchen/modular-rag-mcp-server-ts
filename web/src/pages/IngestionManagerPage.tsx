@@ -1,10 +1,14 @@
 /**
  * 页面 3 · Ingestion 管理（DEV_SPEC 3.4.5 / G4）
  *
- * 两件事：**触发摄取并看进度**（`on_progress` → 进度条）、**删除已摄入文档**（跨 4 存储协调删除）。
+ * 三件事：**浏览器上传 PDF**（切片 10）、**按服务器路径触发摄取并看进度**（`on_progress`）、
+ * **删除已摄入文档**（跨 4 存储协调删除）。
  *
- * 与 spec 的差异（写进 lesson 的已知上限）：spec 用 Streamlit 的 `st.file_uploader` 传文件，
- * 这里只填**服务器本地路径** —— 浏览器上传要 multipart 解析，v1 不做（服务跑在本机，填路径最省事）。
+ * 两处踩过的坑（切片 11 修）：
+ *  1. **目标集合不能写死 `docs`**：那会在用户不知情时**新建一个集合**（真机日志里就出现过）。
+ *     现在默认取「第一个已有集合」，没有就留空让用户填，两个入口共用同一个集合选择器；
+ *  2. **进度条不能只活在组件里**：切路由会把组件卸载 → 状态与轮询一起没了。
+ *     现在轮询归 `jobStore`（模块单例），头部还有常驻指示器（`JobIndicator`）。
  */
 import {
   Alert,
@@ -23,7 +27,7 @@ import {
   Upload,
 } from 'antd';
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { UploadOutlined } from '@ant-design/icons';
 
 import { api } from '../api';
@@ -32,16 +36,18 @@ import type { CollectionStats, DeleteResult, DocumentInfo } from '../types';
 
 export function IngestionManagerPage(): ReactElement {
   const { message } = App.useApp();
-  const { job, error: jobError, start } = useJob();
+  const { job, error: jobError, start } = useJob('ingest');
   const [collections, setCollections] = useState<CollectionStats[]>([]);
   const [documents, setDocuments] = useState<DocumentInfo[]>([]);
   const [path, setPath] = useState('docs/lessons');
-  const [collection, setCollection] = useState('docs');
+  const [collection, setCollection] = useState('');
   const [force, setForce] = useState(false);
   const [lastDelete, setLastDelete] = useState<DeleteResult | null>(null);
   // 课 8 切片 10 · 浏览器上传：选中的文件 + 上传中状态
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  /** 只在第一次加载时帮用户挑一次默认集合（之后用户清空就尊重他的清空） */
+  const defaultedRef = useRef(false);
 
   const reload = useCallback(async () => {
     const [stats, docs] = await Promise.all([api.collections(), api.documents()]);
@@ -53,13 +59,23 @@ export function IngestionManagerPage(): ReactElement {
     void reload().catch(() => undefined);
   }, [reload]);
 
-  // 摄取成功 → 自动刷新列表（不然摄完页面还是旧的）
+  // 默认集合 = 第一个已有集合（**不写死 `docs`**，免得悄悄建一个新集合）；一个都没有就留空让人填
+  useEffect(() => {
+    const first = collections[0];
+    if (!defaultedRef.current && collection === '' && first !== undefined) {
+      defaultedRef.current = true;
+      setCollection(first.collection);
+    }
+  }, [collections, collection]);
+
+  // 摄取成功 → 自动刷新列表（不然摄完页面还是旧的）。**完成提示在 JobIndicator**（切走也能收到）
   useEffect(() => {
     if (job?.status === 'succeeded') {
       void reload().catch(() => undefined);
-      void message.success('摄取完成');
     }
-  }, [job?.status, job?.id, reload, message]);
+  }, [job?.status, job?.id, reload]);
+
+  const collectionReady = collection.trim() !== '';
 
   /**
    * 课 8 切片 10 · 浏览器上传 → 立刻摄取。
@@ -105,13 +121,21 @@ export function IngestionManagerPage(): ReactElement {
           >
             <Button icon={<UploadOutlined />}>选择文件</Button>
           </Upload>
+          <Space size={6}>
+            <Typography.Text>目标集合</Typography.Text>
+            <CollectionPicker
+              value={collection}
+              onChange={setCollection}
+              collections={collections}
+            />
+          </Space>
           <Button
             type="primary"
-            disabled={pendingFile === null}
+            disabled={pendingFile === null || !collectionReady}
             loading={uploading}
             onClick={() => void handleUploadAndIngest()}
           >
-            上传并摄取到「{collection}」
+            {collectionReady ? `上传并摄取到「${collection}」` : '先选目标集合'}
           </Button>
           <Typography.Text type="secondary">
             最大 50MB；先落盘到 <code>uploads_dir</code>，再走同一条摄取链路（幂等/进度/任务都一样）
@@ -119,7 +143,7 @@ export function IngestionManagerPage(): ReactElement {
         </Space>
       </Card>
 
-      <Card size="small" title="触发摄取" className="section-card">
+      <Card size="small" title="触发摄取（服务器本地路径）" className="section-card">
         <Form
           layout="inline"
           onFinish={() => {
@@ -130,16 +154,19 @@ export function IngestionManagerPage(): ReactElement {
             <Input value={path} onChange={(event) => setPath(event.target.value)} style={{ width: 300 }} />
           </Form.Item>
           <Form.Item label="目标集合">
-            <AutoComplete
-              style={{ width: 180 }}
+            <CollectionPicker
               value={collection}
               onChange={setCollection}
-              options={collections.map((item) => ({ value: item.collection }))}
-              placeholder="选已有或输入新集合"
+              collections={collections}
             />
           </Form.Item>
           <Form.Item>
-            <Button type="primary" htmlType="submit" loading={job?.status === 'running'}>
+            <Button
+              type="primary"
+              htmlType="submit"
+              disabled={!collectionReady}
+              loading={job?.status === 'running'}
+            >
               开始摄取{force ? '（强制）' : ''}
             </Button>
           </Form.Item>
@@ -203,6 +230,31 @@ export function IngestionManagerPage(): ReactElement {
         />
       </Card>
     </>
+  );
+}
+
+/**
+ * 目标集合选择器：**选已有的，或直接输入一个新名字**。
+ * 两个入口（浏览器上传 / 服务器路径）共用同一个 `collection` state —— 上面改了下面跟着变。
+ */
+function CollectionPicker({
+  value,
+  onChange,
+  collections,
+}: {
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly collections: readonly CollectionStats[];
+}): ReactElement {
+  return (
+    <AutoComplete
+      style={{ width: 190 }}
+      value={value}
+      onChange={onChange}
+      options={collections.map((item) => ({ value: item.collection }))}
+      placeholder="选已有集合，或输入新名字"
+      allowClear
+    />
   );
 }
 

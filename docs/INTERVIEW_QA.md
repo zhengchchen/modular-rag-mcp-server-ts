@@ -508,4 +508,38 @@
   `join` 会把 `./` 规范化掉，导致我那行 `startsWith(dir)` 恒 false、上传永远 400。
   修法：构造函数 `resolve(dir)` 统一成绝对路径。**单测全用 `mkdtempSync` 的绝对路径，所以只有真机烟测才照得出来**。
 
+**Q7：长任务进度为什么切路由就没了？状态该归谁？（React 状态归属 + `useSyncExternalStore`）**
+
+- 症状：进度条只在 Ingestion 管理页；切到别的页面再回来是空的，而服务端任务还在跑。
+- 根因：`useJob()` 把 job 放在**组件自己的 `useState`**，轮询定时器在组件 `useEffect` 里。
+  hash 路由切换 = 组件卸载 → 状态与定时器一起没了。**搞错了状态归属**：
+  一个跑 30s 的任务，生命周期比任何一次页面渲染都长，就不该住在组件里。
+- 修法：搬到**模块级 store**（`web/src/lib/jobStore.ts`），组件只订阅。三种常见选项我会这样说：
+  1. **模块单例 store + `useSyncExternalStore`**（选它）：零依赖、40 行、天然跨路由；
+  2. Context + Provider：还是绑在组件树上（Provider 在 App 里也能活，但每次更新会渲染整棵子树）；
+  3. zustand/redux：能跑，但为「一个快照 + 通知」引一个状态库不划算。
+- `useSyncExternalStore` 要点：它给 React 一个「外部数据源的订阅接口」（`subscribe` + `getSnapshot`），
+  React 会在需要时调 `getSnapshot` 比对**引用**决定是否重渲染 → 所以
+  **`getSnapshot()` 必须引用稳定**（没变化就返回同一个对象），否则会**死循环**。
+  我的做法：状态是不可变 record，只替换被改的那个 kind 槽位，另一个 kind 的槽位**保持原引用**
+  （评估页不会因为摄取进度更新而白重渲染）。
+- 还有两个坑（都有单测）：
+  - **generation 守卫**：重新起任务后，旧任务迟到的响应不能覆盖新状态（比对代数，不一致就丢）；
+  - **`sessionStorage` 记 job_id** → 刷新页面也能接上还在跑的任务；但 job 已结束/服务端重启过时
+    **不显示陈旧结果**（否则会弹一次假「摄取完成」）。
+- 顺带的 UI 收尾：头部 `JobIndicator` 常驻显示「谁在跑 + 百分比 + 阶段」，「完成/失败」toast 也挪到它那里
+  （页面没挂载时也能收到提示，且按 `${id}:${status}` 去重只弹一次）。
+- 代码：`web/src/lib/jobStore.ts`、`web/src/lib/useJob.ts`、`web/src/components/JobIndicator.tsx`、
+  `tests/unit/job-store.test.ts`（12 条，node 环境 + 假定时器）。
+
+**Q8：页面默认值该怎么给？（「上传默认摄入到 docs」这个 bug 的教训）**
+
+- 症状：用户点「上传并摄取」，页面上从没出现过集合选项，文档却进了 `docs`。
+- 根因两层：① `useState('docs')` **把默认值写死**；② 集合选择器只长在**另一张卡片**里 → 用户看不见。
+- 修法：默认值**不写死** —— `useState('')`，集合列表加载后取「第一个已有集合」兜一次
+  （`defaultedRef` 保证只兜一次，之后用户清空就尊重清空），一个都没有就留空 + 按钮 disabled；
+  选择器抽成 `CollectionPicker` 在两张卡片各放一份、**共用同一份 state**。
+- 一句话原则：**默认值不该产生用户不知道的副作用**（悄悄新建一个 `docs` 集合，
+  下次 `list_collections` 里就多一个他自己没建过的东西）。「方便」不能牺牲「可解释」。
+
 <!-- 课 9 起，逐节追加 -->
