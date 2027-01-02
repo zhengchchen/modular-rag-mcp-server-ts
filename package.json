@@ -20,6 +20,7 @@
     "test:watch": "vitest",
     "ingest": "tsx scripts/ingest.ts",
     "query": "tsx scripts/query.ts",
+    "evaluate": "tsx scripts/evaluate.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
