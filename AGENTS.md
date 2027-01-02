@@ -197,7 +197,8 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | 前端 `useChunkRefs`：key = **去重排序后的 id 串**（一条 trace 只发一次请求）+ 失败静默降级成空 Map + `cancelled` 守卫；反查没回来时 `docIdOfChunkId()` 本地解析兜底 | 反查挂了只该让文件名显示「未知来源」，不能把整个 trace 页打崩；点 `chunk_id` 开抽屉不该依赖反查是否成功 |
 | 2027-01-02 | `DocumentDetailDrawer` 从 `DataBrowserPage` 抽成**公共组件**（`web/src/components/`），加可选 `highlightChunkId`（高亮 + `scrollIntoView`） | 两个页面都要「点一条 → 右侧看文档详情」，留两份实现必然漂移（恰好是课 8 之前一直没抽的那处重复） |
 | 2027-01-02 | **复习 / 面试资料全部改为 TS 口径**（`.claude/skills/project-review/references/question_bank.md` **75 题** + `interview-prep` 三件套 + `resume-writer` 亮点清单）；Python 版只作「原设计 → 我们换成了什么」的对比出现 | 这些 skill 是从原 Python 仓库搬来的，答案要点全是 MarkItDown / Chroma / pickle / Ragas / Streamlit / pytest —— 「项目做完了开始复习」时会直接把面试口径讲错。**题号与题目刻意不动**，好让 `review_progress.md`（已做完 1-01）继续有效。顺手改正旧的统计口径：题库实为 **75 题**（原写 71 题、第 2 章 18 题）—— 第 2 章实际 22 题；难度分布逐章重算为 ⭐17 / ⭐⭐41 / ⭐⭐⭐17；方向 3 题池实为 **65 道**（原写 55）；预置参考答案实为 **14 段**（原写 12） |
-| 2027-01-02 | 发现工作区里 `.gitignore` 多了 `.claude/` 与 `.github/` 两行（未提交，与上面「skills 纳入版本管理」的 ADR 冲突）→ **本次不动它**，只提交已跟踪的 4 个文件；`project-review/*` 与 `interview-prep/*` 因此**仍是未跟踪 + 被忽略**（改动只在磁盘上） | 这两行不是本次任务引入的（来路不明），不该由我替你决定去留；但会导致「换机器克隆仓库后复习题库退回 Python 版」。要入库得先删掉 `.gitignore` 里 `.claude/` 那行（或 `git add -f`）。已写在会话 18 日志里 |
+| 2027-01-02 | **实践踩坑沉淀为单一事实源** `.claude/skills/project-review/references/pitfalls.md`（**44 条**：现象 → 根因 → 修法 → 一句话讲法 → 对应题号，6 组 A~F，末尾 Top 6 必背 + 已知上限），并从 4 处接入：question_bank **附录索引**、project_knowledge **模块十（12 条 + 面试官「往哪一刀切」）**、report_template 第 **15** 段预置答案 `a-踩坑`、resume 亮点 **11** | 用户提问「实践中的问题与解法能不能也融进文档」——踩坑是最能证明「真做过」的素材（`docs/SESSION_LOG.md` 会话 1~18 + ADR 表里全是真事）。**踩坑放一份、不放三份**（放三份就会有 3 个版本，跟课 2 那次「配置取值写进断言」一样的漂移问题），其余文档只做索引/精选。**不动任何题池题量**（骰子规则按题量算），只加附录与模块 |
+| 2027-01-02 | 用户已删掉 `.gitignore` 里的 `.claude/` 与 `.github/` 两行 → 本次把 `project-review/` 与 `interview-prep/` 两个 skill 目录**一并入库**（此前从未被 git 跟踪） | 与「skills 纳入版本管理」的 ADR 一致；否则换机器克隆仓库后，复习题库会退回 Python 版 |
 
 ## 7. 环境注意
 

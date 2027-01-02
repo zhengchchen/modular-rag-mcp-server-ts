@@ -185,3 +185,25 @@
 - "为 Agent 设计友好的错误语义：业务性「没找到」用 isError 返回，让 Agent 换策略而不是盲目重试"
 
 **可量化角度**：3 个 Tool、引用编号与正文一一对应、trace_id 可回查；可讲「为什么下一步要写 Agent Client」
+
+---
+
+## 亮点 11：实战排障复盘（最能证明「真做过」的一条）
+
+**技术要点**（完整 44 条见 `.claude/skills/project-review/references/pitfalls.md`，每条含现象/根因/修法/一句话讲法）：
+
+- **Sparse 召回恒为 0**：dense 一张表 vs sparse 每集合一文件 → `collection` 是可选参数时不传就**整路跳过**；用 `listCollections()` + `retrieveAll()` fan-out + 按名次 RRF 合并修掉，并补 `sparse.skip{reason}` 四档 —— **可观测性缺失把真 bug 伪装成了正常现象**
+- **`AsyncLocalStorage` 父子 span**：并行两路下实例级栈会把 sparse 的父认成 dense → 换 ALS（`span_id`/`parent_span_id`/`depth`/`started_ms`），`measure()` 签名不变、20+ 调用方零改动
+- **切分库 JS 版行为不同**：`@langchain/textsplitters` 分隔符按字面量、不含 `"\n# "`、无围栏意识 → 自己补分隔符 + 代码块占位符保护（先读安装了版本的源码 + 最小实验，才敢下结论）
+- **路径越界误判**：`./data/uploads` 被 `join` 规范化 → `startsWith(dir)` 恒 false（上传永远 400）→ `resolve()` + `dirname(finalPath) === dir`；教训：单测用绝对路径照不出**配置形态**的 bug
+- **zod `z.record` 丢 `__proto__`** → `Object.entries/fromEntries` 重建；**LanceDB 维度不一致静默 pad null** → 读 schema 写前拦；**spec 的 IDF 原式在 `df > N/2` 为负** → 只改打分侧换 Lucene 恒正版
+- **本地 LLM 精排 47s 拖死查询** → `timeoutMs` + 回退 + `fallback: true`（降级必须被看见）；`qwen3` 思考把 `num_predict` 吃满（25s→`think:false` 2s）
+- **前端两处真 bug**：切路由进度条消失（状态搬进模块单例 `jobStore` + `useSyncExternalStore`，`getSnapshot` 引用稳定 + generation 守卫）、上传默认进 `docs` 且没得选（默认值不写死 + `CollectionPicker` 共用 state）
+
+**简历话术方向**：
+- 「我把踩过的坑沉淀成了 ADR 与复盘文档：结构性决策进 `AGENTS.md` ADR 表，过程性错误进 `docs/lessons/lesson-0X.md`，并都给坑补了回归用例」
+- 「有一个坑我记得最清楚：稀疏路一直 0 召回，最后发现是**可观测性缺失**把它伪装成了正常现象」
+
+**可量化角度**：**44 条踩坑记录**（Top 6 必背）/ 典型数字：cross-encoder 8.59s→112ms、`qwen3` 25s→2s、上传 400→201、查询 312ms；每条坑都补了回归用例（`pnpm test` 1038 条守门）
+
+
