@@ -583,3 +583,80 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - 课 8 · Dashboard（React）；本地模型可直接当 Dashboard 的后端（`--settings config/settings.ollama.yaml`）。
 - 可选加练：`ingestion.*.use_llm: true`（本地 7B 精炼，先喂 2~3 个文件）、`evaluation.backends: [custom_metrics, llm_judge]`、`qwen2.5vl:3b` 走 vision。
 
+---
+
+## 2027-01-02 · 会话 13：课 8 · Dashboard（spec 阶段 G1~G6 + H4 + 课 6 欠的 F5）
+
+### 先出的技术方案（用户确认：D1~D5 全部照建议；唯一改动 = **UI 库可以加**，企业级中后台风格）
+
+| 决策点 | 选择 |
+|---|---|
+| D1 落位 | **`src/dashboard/{services,server,jobs.ts}`** + 根 `web/`（不是 spec 的 `src/observability/dashboard/`） |
+| D2 前端依赖 | 引 **Ant Design 6 + `@ant-design/icons`**（用户要求企业级中后台风格）；**不引** router / 图表库 |
+| D3 Query 追踪页数据 | **改 trace**：加 `meta` + 排名快照（截断 10 条），不做「页面内跑 live query」 |
+| D4 删除语义 | 按 `docId` + **BM25 名册枚举**，**不动 `BaseVectorStore` 契约**；返回部分成功 `DeleteResult` |
+| D5 长任务 | **job + 轮询**（800ms），不上 SSE |
+
+### 切片与提交
+
+| 切片 | 内容 | 提交 |
+|---|---|---|
+| 1 | **F5 `on_progress`**（`emitProgress` 旁路不抛 + `BatchProcessor.{onStart,onBatch}`） | `879a1ba` |
+| 2 | **trace `meta` + 排名快照**（`rank_snapshot.ts`；四处埋点；三处 trace 建点补 meta/metrics） | `ff754aa` |
+| 3 | **TraceService**（流式读 + 坏行跳过 + 倒序 + 最新 N 条 + stats） | `5e70ddb` |
+| 4 | **G2 DocumentManager** + `SQLiteIntegrityChecker.{listDocuments,removeRecord}` | `ee0ecf2` |
+| 5 | **ConfigService**（白名单脱敏的配置卡） | `7db800c` |
+| 6 | **抽出 `runEvaluation`**（CLI 与 Dashboard 共用评估装配） | `c2c9d93` |
+| 7 | **HTTP API + JobRegistry + 本地后端实现 + `pnpm dashboard`** | `7189f45` |
+| 8 | **React + Ant Design 六页面**（Vite；`web/src/lib/trace.ts` 纯函数有单测） | `885f1dc` |
+| 9 | 收口：`lesson-08.md` + 5 题 + ADR + 进度表 + 本日志 | 收口提交 |
+
+### 本课立住的几个决定（已进 `AGENTS.md` ADR 表）
+
+1. **落位 `src/dashboard/`**：`observability` 只放旁路；会跑摄取/评估/删数据的属编排（同课 7）。
+2. **`node:http` 而不用 express**：12 条路由、零中间件、零鉴权；**只绑 127.0.0.1**（不靠鉴权靠不暴露）。
+3. **删除不抛、返回部分成功**，并区分「幂等没得删（complete=true）」vs「该删却找不到 chunk（complete=false）」。
+4. **删 chunk 不改 VectorStore 契约**：BM25 名册 + `doc_id` 前缀（课 5 E5 的老取舍在删除路径上复用）。
+5. **配置卡白名单取值**（漏字段=少显示一行，而不是泄露 api_key）；测试断言 JSON 里不含假 key。
+6. **trace 加 `meta` + 快照但不动 stage 名**，`meta` 没设就没有这个键（课 6 老断言全保住）。
+7. **不加 `DataService`**：`DocumentManager` 已经把它那两件事做完了，再加一层纯转发没价值。
+8. **`runEvaluation` 抽到 core**：CLI 与评估面板必须跑同一套（含 trace meta 写指标）。
+9. **前端：antd 出表格/抽屉/进度条，瀑布图自己画**（`left%`/`width%` 纯函数），router 用 `location.hash`。
+
+### 验证
+
+- `pnpm test`（默认、离线）→ **78 files（72 passed / 6 skipped）/ 969 tests（960 passed / 9 skipped）**，EXIT=0。
+- `pnpm typecheck` 0 错；`pnpm typecheck:web` 0 错（`web/tsconfig.json` 独立，浏览器侧不污染 Node 侧）。
+- `pnpm web:build` → `web/dist`（JS 1,099.64 kB / gzip 346.62 kB，**antd 全量引入未分包** → 已知上限）。
+- 真机烟测（`pnpm dashboard --port 8611 --settings config/settings.ollama.yaml --no-static`）：
+  - `GET /api/overview` → 五张卡（`ollama / qwen2.5:7b`、`ollama / bge-m3`、`API Key 未配置`）；
+  - `GET /api/collections` → `local: 8 docs / 110 chunk / 0 image`；
+  - `GET /api/documents?collection=local` → `docs/lessons/lesson-07.md`（17 chunk）；
+  - `GET /api/traces?type=query&limit=1` → 真实 trace（56ms，含 `started_ms`）；未知路径 → 404。
+
+### 踩到的坑（给下一次会话）
+
+- **`node:sqlite` 的 `.all(x)` 传对象 = 按「命名参数」绑定**：把 `listDocuments(collection?)` 当
+  `listDocuments({collection})` 调 → 报 `Unknown named parameter 'collection'`。
+  位置参数的语句就老老实实传字符串（同 `getHistory(hash, collection)` 的写法）。
+- **批量替换把方法删了**：我用一次大 `old_text` 替换时，把刚加的 `getCollectionStats` 覆盖掉 →
+  测试报 `h.manager.getCollectionStats is not a function`。**大段编辑前先看一眼目标区域**（或用小段 old_text）。
+- **自己写错的两处断言**：① `batch_size=1` 的样本文件含标题段 → 4 个 chunk 而不是 3；
+  ② `(2/61).toFixed(6)` 是 `0.032787` 不是 `0.032786`（改成在测试里 `round6(2/61)` 现场算，别手敲）。
+- **评估 e2e 的样本互相打架**：两条样本期望的 source 不同，却让 Fake 引擎对任何 query 都返回同一批 →
+  第二条 MRR=0.5，阈值 0.8 未过。按 query 返回各自的期望文件才叫「满分数据」。
+- **antd 6 + React 19**：`antd@6.7.5` 的 peer 是 `react >= 18`，直接装，**不需要** v5 时代的
+  `@ant-design/v5-patch-for-react-19`。
+- 环境：`run_commands` 的 shell 集成照旧坏（exit 130 + 回放旧屏）；`nohup ... &` 起来的后台任务会被
+  工具发的 SIGINT 打断 → 脚本里加 `trap '' INT`，**别在前台 `sleep` 等**（会被打断，改读文件轮询）。
+  另：`nohup sh -c '…' > /tmp/x.txt 2>&1 > /dev/null 2>&1 &` 这种**重复重定向会把 stdout 丢进 /dev/null**，
+  只写一份 `> /tmp/x.txt 2>&1` 就够。
+
+### 下一步
+
+- **课 9 · Agent Client（加分，DEV_SPEC 第 7 章）**：TS 写 tool-calling 循环，调自己的 MCP Server
+  （Fake LLM 也能测）。
+- 仍待办：课 4 的「metadata 过滤下推」；课 7 的 `llm_judge` 真机验收；
+  课 8 可加练：Dashboard 图片预览、前端分包（`manualChunks`）、评估 per-case 进度。
+
+

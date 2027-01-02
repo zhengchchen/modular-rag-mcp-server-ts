@@ -409,4 +409,81 @@
 - 追问 / 陷阱：评估也留 trace（`trace_type: 'evaluation'`，成功与失败都 `collect`）——「哪条样本慢」和「检索哪段慢」是同一类问题；
   评估报告走 stdout（一行 JSON，`jq` 友好），诊断走 stderr。
 
-<!-- 课 8 起，逐节追加 -->
+## 课 8 · Dashboard（spec 阶段 G1~G6 + H4）✅
+
+> 代码：`src/dashboard/**`、`web/src/**`、`src/ingestion/document_manager.ts`、`scripts/dashboard.ts`
+> 详细：`docs/lessons/lesson-08.md`
+
+**Q1：摄取/评估这种分钟级长任务，Web 层怎么处理？为什么不用 SSE / WebSocket？**
+
+- 一句话答案：**起任务 + 轮询** —— `POST /api/ingest` 立刻返回 `202 { job_id }`，
+  前端 800ms 轮 `GET /api/jobs/:id` 读 `{status, progress[], result|error}`。
+- 为什么不是 SSE：轮询**断线无状态**（刷新页面照样能拿进度、不需要重连逻辑），
+  实现成本 30 行；SSE 要多处理重连、代理缓冲、连接生命周期，而这个场景「进度 1s 粒度」完全够。
+- 结合代码：`src/dashboard/jobs.ts`（`JobRegistry.start()` **不 await** —— 它自己 `void work(...).then(...)`，
+  失败写 `status: 'failed'` + `error`，所以 HTTP 层不会变成 unhandled rejection）；
+  `web/src/lib/useJob.ts`（`start(launch)` → 轮询直到不再 `running`，卸载时清 timer）。
+- 追问 / 陷阱：
+  1. `JobRegistry` 是**内存 Map + 最多 50 个**（长期跑不涨内存），代价是**进程重启丢历史** —— 写进已知上限；
+  2. 为什么评估的进度条只能报「开始了 / N 条样本」？`EvalRunner` 没有 per-case 回调（要加得改它的契约），
+     所以我**如实只报两个点**，不编一个假的百分比。
+
+**Q2：F5 `on_progress` 的契约是什么？回调里抛错会不会把一次「花钱的摄取」弄坏？**
+
+- 一句话答案：事件是 `{stage, current, total}`，**每个阶段先报 `0/total`、每完成一步递增到 `total`**
+  （单步阶段 load/split = 0/1 → 1/1；transform = 变换数；**encode = 批数**；store = 3）；
+  回调是**旁路**：内部 `try/catch` + `warn`，**绝不影响摄取**（同 trace collector 的纪律）。
+- 为什么 encode 的 total 由 `BatchProcessor` 报而不是管线自己算：
+  **批数是它决定的**（`splitBatches` 在里面），管线在外面 `Math.ceil(len / batch_size)` 重算是两份真相。
+  于是 `BatchProcessor.process(chunks, trace, { onStart, onBatch })` —— `onStart` 给「0/3」这条起始事件。
+- 结合代码：`src/ingestion/pipeline.ts`（`emitProgress` 集中做 try/catch + 统一错误消息）、
+  `src/ingestion/embedding/batch_processor.ts`（`onBatch(index+1, batches.length)` 在**合并完**之后调）。
+- 追问 / 陷阱：`skipped` 的运行**只报 integrity**（跳过就别假装在切分/编码）——
+  `tests/integration/ingestion-progress.test.ts` 有断言钉住这条。
+
+**Q3：跨 4 个存储（向量库 / BM25 / 图片索引 / 摄取历史）删除，怎么做到不「删一半」？**
+
+- 一句话答案：**做不到事务，所以不装作能** —— 每个存储独立 `try/catch`，失败进 `errors`，
+  返回 `{vector_deleted, bm25_removed, images_deleted, history_removed, errors[], complete}`，
+  页面据此说清「哪些删了、哪些没删掉，再点一次可重试」。
+- 关键取舍：**不改 `BaseVectorStore` 契约**（延续课 5 E5）——
+  chunk 名册来自 `BM25Indexer.listChunkIds(collection)` + `doc_id` 前缀
+  （chunk id 契约 = `{doc_id}_{index:04d}_{hash8}`）→ 再 `vectorStore.deleteByIds(ids)`。
+  代价：**没进 BM25 的 chunk 删不掉**（正文没有可索引词 → 没有 posting）。
+- 还区分两件常被混为一谈的事：
+  - 历史也没有、chunk 也没有 → `complete: true`（**幂等的第二次删除**）；
+  - 历史还在、但名册里一个 chunk id 都找不到 → `complete: false` + error（**数据不一致，不能假装删成功**）。
+- 结合代码：`src/ingestion/document_manager.ts`（`deleteDocument` / `chunkIdsOf`）、
+  `src/libs/loader/file_integrity.ts`（新增 `listDocuments` / `removeRecord`，按 `substr(file_hash,1,16)` 删）。
+- 追问 / 陷阱：为什么按 `doc_id`（16 位）而不是完整 `file_hash` 删？
+  列表页/URL 里只有 `doc_id`，与 `listHistoryByDocId` 同一套键 —— 避免「列表一套键、删除另一套键」。
+
+**Q4：配置对象里就有 `api_key`，怎么保证它不会跑到浏览器里？**
+
+- 一句话答案：**白名单取值**（`describeConfig` 只抄要显示的字段），**不是**「取出来再 `delete` 掉敏感字段」。
+  两种写法漏一个字段的后果方向相反：黑名单漏了 = **泄露**；白名单漏了 = **少显示一行**。
+- 具体：卡片上只有 `provider` / `model` / 温度 / `max_tokens` / 「API Key：已配置 / 未配置」。
+  测试直接断言 `JSON.stringify(describeConfig(...))` 里**不含假 key 的值、也不含 `api_key` 这个键**。
+- 结合代码：`src/dashboard/services/config_service.ts`（`describeConfig` / `keyStateOf`）、
+  `tests/unit/config-service.test.ts`（脱敏那三条用例）。
+- 追问 / 陷阱：同理还有**绑定地址** —— `DEFAULT_HOST = '127.0.0.1'`：这个面板能删数据、能花钱，
+  默认不该在局域网可见；要暴露必须显式 `--host 0.0.0.0`（写进 `scripts/dashboard.ts` 的注释与 USAGE）。
+
+**Q5：为什么给 trace 加 `meta` 和「排名快照」？为什么不改 stage 名字？**
+
+- 一句话答案：课 6 的 stage data 只有**计数**（`id_count` / `candidates` / `filtered`）——
+  页面要的「Dense vs Sparse 并排」「Rerank 前后排名」这些**顺序信息**根本没有，所以补：
+  - `TraceDict.meta?`（可选）：query / ingestion / evaluation 各自「这次是什么」（问句、文件路径、指标）；
+  - `rankSnapshot()`：`dense.query.top` / `sparse.score.top` / `fusion.top` / `rerank.rank.{before,after}`。
+- 三条自我约束：
+  1. **`meta` 没设就没有这个键**（课 6 那批 trace 的 JSON 形状不变，老断言全安全）；
+  2. 快照**截断 10 条 + 6 位小数 + 只留 id/score**：jsonl 是 append-only，课 6 已把「文件一直长」记为上限；
+  3. **不改 stage 名字**（`dense.*` / `sparse.*` / `rerank.rank` 保持），改名会打破课 6 的断言与
+     lesson-06 的「5 段口径 ↔ 我们段名」映射。
+- 结合代码：`src/core/trace/trace_context.ts`（`setMeta` 浅合并）、`src/core/trace/rank_snapshot.ts`、
+  `src/core/query_engine/reranker.ts`（`before`/`after`；**回退时 builder 不调 → 整段 data 都没有**，
+  页面用 `fusion.top` 当 before）。
+- 追问 / 陷阱：评估的「历史趋势」也靠它 —— `runEvaluation` 把 `metrics` + `verdict` 写进 evaluation trace 的 meta，
+  否则 `logs/traces.jsonl` 里只有耗时，趋势图无从画起。
+
+<!-- 课 9 起，逐节追加 -->

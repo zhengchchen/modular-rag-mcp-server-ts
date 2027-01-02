@@ -18,10 +18,10 @@
 | 3 | Ingestion 管线 | 阶段 C（C1~C14） | ✅ |
 | 4 | 检索链路（BM25 / RRF / Rerank） | 阶段 D（D1~D7） | ✅ |
 | 5 | MCP 工具收口（E3 真链路 + E4 + E5，E6 选做） | 阶段 E（E3~E6） | ✅ |
-| 6 | 可观测性 Trace | 阶段 F（F1~F4；F5 留给课 8） | ✅ |
-| 7 | 评估体系 | 阶段 H（H1~） | 🔶 下一课 |
-| 8 | Dashboard（React 轻量版，选做） | 阶段 G（G1~） | ⬜ |
-| 9 | Agent Client（加分） | 第 7 章（Agentic RAG） | ⬜ |
+| 6 | 可观测性 Trace | 阶段 F（F1~F4；F5 已在课 8 补上） | ✅ |
+| 7 | 评估体系 | 阶段 H（H1~H5） | ✅ |
+| 8 | Dashboard（React + Ant Design，选做） | 阶段 G（G1~G6 + H4 + F5） | ✅ |
+| 9 | Agent Client（加分） | 第 7 章（Agentic RAG） | ⬜ 下一课 |
 
 ---
 
@@ -126,13 +126,20 @@
 
 ---
 
-### 课 8：Dashboard（选做，React 轻量版）⬜
+### 课 8：Dashboard（选做，React + Ant Design）✅
 
-- **目标**：用 React 做最小可视化（系统总览 / 数据浏览 / trace 查看），不追求原版 Streamlit 六页面。
-- **对应**：DEV_SPEC G 阶段（原 Streamlit → React）。
-- **产出**：`src/observability/dashboard/**`（或单独 `web/` 目录，届时定）、对应组件测试。
-- **验收**：能展示当前配置 + 数据统计 + trace 列表；`pnpm build` 仍通过。
-- **测试**：`pnpm test -- tests/unit/dashboard-config.test.ts`
+- **目标**：六页中后台（系统总览 / 数据浏览 / Ingestion 管理 / Ingestion 追踪 / Query 追踪 / 评估面板）+ 课 6 欠的 F5 `on_progress`。
+- **对应**：DEV_SPEC G1~G6 + H4（原 Streamlit → React；落位 `src/dashboard/**` + `web/`）。
+- **产出**：`src/dashboard/{jobs.ts,services/*,server/*}`、`src/ingestion/document_manager.ts`、
+  `src/core/trace/rank_snapshot.ts`、`src/core/evaluation/evaluate_run.ts`、`scripts/dashboard.ts`（`pnpm dashboard`）、
+  `web/**`（Vite + React 19 + antd 6）、`tests/{unit,integration}` 相关用例。
+- **进度（2027-01-02，完成）**：切片 1~8 —— F5 进度回调 / trace meta + 排名快照 / TraceService / DocumentManager /
+  ConfigService / runEvaluation 抽取 / HTTP API + JobRegistry / React 六页面。
+  `pnpm test` **78 files（72 passed / 6 skipped）/ 969 tests（960 passed / 9 skipped）**；
+  `typecheck` + `typecheck:web` 0 错；`web:build` 通过。
+- **验收**：✅ 配置卡（脱敏）+ 数据统计 + 两个追踪页 + 评估面板；✅ `pnpm build` 仍通过（Node 侧不受前端影响）。
+- **测试**：`pnpm test`（全量）；`pnpm typecheck:web`；`pnpm dashboard` 真机烟测
+- **复盘**：`docs/lessons/lesson-08.md`、`docs/INTERVIEW_QA.md` 课 8（5 题）
 
 ---
 

@@ -15,14 +15,15 @@
 | 3 | Ingestion 管线（阶段 C） | ✅ |
 | 4 | 检索链路 BM25 / RRF / Rerank（阶段 D） | ✅ |
 | 5 | MCP 工具收口（阶段 E：E3 真链路 + E4 + E5，E6 选做） | ✅（E6 明确不做） |
-| 6 | 可观测性 Trace（阶段 F：F1~F4） | ✅（F5 `on_progress` 留给课 8） |
+| 6 | 可观测性 Trace（阶段 F：F1~F4） | ✅（F5 `on_progress` 已在课 8 补上） |
 | 7 | 评估体系（阶段 H：H1~H5） | ✅ |
-| 8 | Dashboard（阶段 G，选做） | ⬜ 下一课 |
-| 9 | Agent Client（加分） | ⬜ |
+| 8 | Dashboard（阶段 G：G1~G6 + H4，选做） | ✅（React + Ant Design 六页面） |
+| 9 | Agent Client（加分） | ⬜ 下一课 |
 
 > 进度唯一事实来源：`LEARNING_PLAN.md` 第 7 节。
 > 现在 `pnpm dev` / `pnpm start` 会以 **stdio MCP Server** 启动（stdout 留给 JSON-RPC，日志全在 stderr）；
-> 3 个工具（`query_knowledge_hub` / `list_collections` / `get_document_summary`）已注册，handler 仍是占位实现（检索链路由课 4 接通）。
+> 3 个工具（`query_knowledge_hub` / `list_collections` / `get_document_summary`）都是**真链路**（课 4 的检索 + 课 5 的收口）。
+> `pnpm dashboard` 起本地可视化控制台（`127.0.0.1:8501`）。
 
 ## 技术栈
 
@@ -33,18 +34,26 @@
 | 校验 | zod（运行时校验 + `z.infer` 编译期类型同源） |
 | 配置 | yaml（只被 `src/core/settings.ts` 读取） |
 | 测试 / 打包 | vitest（unit / integration / e2e 三层）/ tsup（→ `dist/index.js`） |
+| 检索 / 存储 | `@lancedb/lancedb` + 自研 BM25（`node:sqlite` 存历史与图片索引） |
+| 前端（课 8） | React 19 + Ant Design 6 + Vite（`web/`，独立的 `web/tsconfig.json`） |
 
-后续课会用到的依赖（`unpdf`、`@lancedb/lancedb`、`better-sqlite3`、`@modelcontextprotocol/sdk` 等）见 `LEARNING_PLAN.md` 第 5 节。
+各依赖版本见 `LEARNING_PLAN.md` 第 5 节。
 
 ## 快速开始
 
 ```bash
 pnpm install
 pnpm dev           # tsx src/cli.ts：启动 stdio MCP Server（由 MCP Client 拉起才有意义）
-pnpm test          # vitest run（当前 5 files / 33 tests passed）
-pnpm typecheck     # tsc --noEmit
+pnpm test          # vitest run（当前 78 files / 969 tests）
+pnpm typecheck     # tsc --noEmit（Node 侧）
+pnpm typecheck:web # tsc -p web/tsconfig.json --noEmit（浏览器侧）
 pnpm build         # tsup → dist/index.js
 pnpm start         # node dist/index.js
+
+pnpm ingest --collection docs --path docs/lessons   # 摄取
+pnpm query --query '混合检索怎么融合' --collection docs
+pnpm evaluate --collection golden
+pnpm web:build && pnpm dashboard                    # 可视化控制台 → http://127.0.0.1:8501
 ```
 
 可选：`pnpm link --global` 后可执行 `modular-rag-mcp`；`pnpm dev -- <settings.yaml 路径>` 可指定配置文件。
@@ -78,24 +87,27 @@ llm:
 
 ```text
 config/
-  settings.yaml          # 唯一配置来源
-  prompts/               # image_captioning / chunk_refinement / rerank（占位，课 3~4 填充）
+  settings.yaml          # 配置模板（入库）+ settings.local.yaml（凭据，gitignore）
+  settings.ollama.yaml   # 本地模型闭环配置档（无凭据，见 docs/LOCAL_MODEL.md）
+  prompts/               # chunk_refinement / metadata_enrichment / image_captioning / rerank / context_judge
 src/
-  core/settings.ts       # SettingsSchema + SettingsError + validateSettings + loadSettings
-  observability/logger.ts # getLogger(level) → JSON Lines，写 stderr
-  mcp_server/
-    protocol_handler.ts  # 工具注册表 + callTool 路由/校验/错误码映射（-32602 / -32603）
-    server.ts            # SDK Server 接线 + StdioServerTransport
-    tools/               # query_knowledge_hub / list_collections / get_document_summary（占位 handler）
-  main.ts                # 纯函数 main()：加载配置 → 注册工具 → 启动 stdio Server
-  cli.ts                 # 进程入口薄壳（接 argv / 设 exitCode）
-tests/
-  unit/                  # 单测（smoke-imports / config-loading / protocol-handler / mcp-tools）
-  e2e/mcp-client.test.ts # 起子进程走真实 JSON-RPC：initialize / tools/list / tools/call
-  fixtures/sample_documents/sample.md
+  core/                  # settings / types / tokenizer / lazy
+  core/trace/            # TraceContext（ALS 父子 span）+ trace_collector + rank_snapshot
+  core/query_engine/     # QueryProcessor / Dense / Sparse（BM25 打分）/ RRF / HybridSearch / CoreReranker
+  core/evaluation/       # golden_test_set / eval_runner / composite_evaluator / thresholds / evaluate_run
+  libs/                  # 可插拔层：llm / embedding / splitter / vector_store / reranker / evaluator
+                         #          loader / vision / sqlite / jsonl / errors / fetch
+  ingestion/             # loader 工厂 / chunker / transform / encoder / storage / pipeline / document_manager
+  mcp_server/            # protocol_handler（注册+校验+错误码）/ server / tools / response
+  dashboard/             # jobs（长任务）/ services（trace·config）/ server（node:http 路由 + backend）
+  observability/         # logger（stderr）+ jsonl
+scripts/                 # ingest / query / evaluate / dashboard 四个 CLI
+web/                     # 课 8：Vite + React + Ant Design 六页面（独立 tsconfig）
+tests/                   # unit / integration / e2e（三层；门控用 RUN_* 环境变量）
 ```
 
 `DEV_SPEC.md` 5.2 的完整目录树是**规划参照**：本仓库**目录按需新建**（实现到哪建到哪），不预建未实现的空目录。
+详细的模块地图与代码位置见 `docs/lessons/lesson-00.md` ~ `lesson-08.md`。
 
 ## 文档导航
 
