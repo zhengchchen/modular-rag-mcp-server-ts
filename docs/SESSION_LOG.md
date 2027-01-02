@@ -534,3 +534,52 @@ MCP Client 不渲染）。等课 8 Dashboard 真要展示图片时再落地。�
 - 之后：课 9 Agent Client（tool-calling 循环调自己的 MCP Server）。
 - 仍待办：课 4 遗留的「metadata 过滤下推」；`llm_judge` 的真机验收测试（本课只做了桩 LLM 单测）。
 
+## 2027-01-02 · 会话 12：接入**本地 Ollama 模型**，把整条链路在本地跑通（不联网、不花钱）
+
+**目标**：本机 Ollama 已装但没模型 → 选模型、拉下来、用**本地 LLM/Embedding**把
+「摄取 → 检索 → MCP 工具 → 评估」完整闭环跑一遍。结论：**零改码**，课 2 就写好的 `ollama` provider 直接可用，只加一份配置档。
+
+**模型选型（M3 Max / 64GB）**
+- `bge-m3`：embedding，1.16 GB，**1024 维**（F16），与云端 `BAAI/bge-m3` 同模型同维度；
+- `qwen2.5:7b`：LLM，4.68 GB（Q4_K_M），中文好、**非思考型**（不会像 qwen3/deepseek-flash 那样把 `num_predict` 吃光）。
+
+**最大的坑（写进 `docs/LOCAL_MODEL.md` 第 2 节）**
+- `ollama pull` 永远停在 `pulling manifest`，真实报错：
+  `redirect target not allowed: …r2.cloudflarestorage.com resolves to non-public 198.18.0.58`
+  → 模型 blob 由 registry **302 到 Cloudflare R2**，而本机 **Clash fake-IP** 把域名解析成 `198.18.0.0/15`，
+  ollama 的 SSRF 校验判定「内网地址」直接拒。
+- 解法：**起一个走 HTTP 代理的临时 server**（`OLLAMA_HOST=127.0.0.1:11499` + `HTTPS_PROXY=http://127.0.0.1:7897`），
+  用 `/api/pull` 拉；`~/.ollama/models` 与 11434 共享，拉完业务代码照常连 `localhost:11434`。
+  注意：下载发生在 **server 进程**（`ollama pull` 只是把请求发给它），所以代理要挂在 server 上，挂 CLI 没用。
+
+**新增文件**
+- `config/settings.ollama.yaml`（入库、无凭据）：`llm`/`embedding` → `provider: ollama`；数据根 `./data/local/...`；
+  trace `./logs/traces.local.jsonl`；集合 `local`；`rerank.backend: llm`；`ingestion.*.use_llm: false`。
+  （**为什么单独一套数据根**：云/本地两套 embedding 不能混在一张 LanceDB 表里；`ingestion_history.db` 的幂等键是文件 hash，混用会互相 skip。）
+- `docs/LOCAL_MODEL.md`：本地闭环操作手册（模型、踩坑、配置档差异表、四条验证命令、实测表、排障速查）。
+
+**实测（`local` 集合 = `docs/lessons/*.md` 8 篇 / 110 chunk）**
+- embed 冒烟：2 条文本 → 2×1024 维，`cos=0.3368`，冷加载 0.96s；
+- `pnpm ingest`：110 chunk；lesson-07 单文件 17 chunk / 688ms；**再跑一次 `成功 1 / 跳过 7`（幂等生效）**；
+- `pnpm query --no-rerank`：3 命中 / 总 **80ms**（`dense.embed` 67、`sparse.load` 16、`sparse.fetch` 12、`fusion` 0）；rank1 = `lesson-04.md`；
+- `pnpm query`（LLM 精排）：`rerank_backend: llm`、`fallback: false`、**14.8s**（`rerank.rank` 14.76s，首次含 4.7GB 模型加载）；rank1 = `lesson-00.md`；
+- MCP stdio（`node --import tsx src/cli.ts config/settings.ollama.yaml`）：`tools/list` 3 个；
+  `query_knowledge_hub` → `status: ok` + `trace_id` + 3 citations；`list_collections` → `local：8 篇 / 110 片段`；
+  `get_document_summary`（传 citation 的 chunk_id）→ 摘要 + 标签正常；
+- `pnpm evaluate`（13 条 `golden_test_set.real.json`）：
+  - **`rerank=llm`**（本地配置档默认）：`hit_rate=0.9231 / mrr=0.8333 / ndcg=0.8260` → **门控未通过（退出码 1）**，差在 ndcg < 0.85；
+    `eval.retrieve` 总 150.9s（13 条，其中 `rerank.rank` 150.6s ≈ 11.6s/条）
+  - **`--no-rerank`**（只看 RRF 融合）：`hit_rate=1.0000 / mrr=0.8590 / ndcg=0.8557` → **通过（退出码 0）**
+  - **结论（很值得讲）**：本地 7B 精排把 ndcg 从 0.8557 **拉低**到 0.8260 —— 「加了 rerank 一定更好」是错的；
+    阈值门控在这里真的起作用（指标掉了 → 退出码 1）。对比云端融合：1.0 / 0.9038 / 0.9010。
+
+**结论 & 可讲的点**
+- 整条链路**只有 LLM 精排慢**（7B 生成排序 JSON ≈ 10~15s/次），dense+sparse 两路加起来 < 100ms → 这就是「为什么 Rerank 放最后、为什么必须有超时回退」。
+- 阈值门控 + trace 落盘（`trace_type: query/evaluation`）在本地同样生效，`logs/traces.local.jsonl` 可 `jq`。
+- 环境（`run_commands` shell 集成照旧坏）：本轮还把「后台任务被 Ctrl-C 打断」记下来 ——
+  `nohup ... & disown` 的脚本里**加 `trap '' INT`**，否则工具发的 SIGINT 会把长任务打断（第一次 ingest 就这样丢了 lesson-07）。
+
+**下一步**
+- 课 8 · Dashboard（React）；本地模型可直接当 Dashboard 的后端（`--settings config/settings.ollama.yaml`）。
+- 可选加练：`ingestion.*.use_llm: true`（本地 7B 精炼，先喂 2~3 个文件）、`evaluation.backends: [custom_metrics, llm_judge]`、`qwen2.5vl:3b` 走 vision。
+

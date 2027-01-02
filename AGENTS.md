@@ -158,9 +158,16 @@ pnpm link --global # 全局命令 modular-rag-mcp
 | 2027-01-02 | `pnpm evaluate` 退出码 **0 通过 / 1 阈值未达标或评估失败 / 2 参数、配置或 golden set 读不了**；stdout 一行 JSON、stderr 人读小结；trace **成功与失败都 collect**（`trace_type: 'evaluation'`）；只有 `backends` 含 `llm_judge` 才造 LLM | 与 C15 ingest / D7 query 同一套语义（CI 能 `if pnpm evaluate; then`）；按需造客户端避免为没配的 key 报错 |
 | 2027-01-02 | 真语料门控 **`RUN_EVAL_TESTS=1`**（`tests/e2e/recall.test.ts`）：`golden` 集合 = `docs/lessons/*.md` 摄取（93 chunk / 1841 term），13 条样本，阈值读配置 | 要真 embedding（花钱）+ 真 `data/`（gitignored）→ 默认 `pnpm test` 必须秒过、离线、不花钱（同 `RUN_MCP_CORPUS_TESTS`） |
 | 2027-01-02 | `golden` 集合摄取时**关掉 LLM 精炼**（用临时 settings 文件改 `ingestion.*.use_llm: false`） | 本地 `settings.local.yaml` 开着 `use_llm`（课 3 真机验证留下的），LLM 调用 16s/次会拖死摄取；评估语料不需要精炼 |
+| 2027-01-02 | 本地模型闭环走**独立配置档** `config/settings.ollama.yaml`（入库、无凭据）+ 独立数据根 `data/local/` + trace `logs/traces.local.jsonl` | 两个 embedding（云端 bge-m3 / 本地 bge-m3）**不能混在一张 LanceDB 表里**；`ingestion_history.db` 的幂等键是文件 hash，混用会让本地集合被「跳过」。单独一份配置档也让 `settings.local.yaml`（云端 key）原样保留 |
+| 2027-01-02 | Ollama 模型：`bge-m3`（embedding 1024 维）+ `qwen2.5:7b`（LLM）；本地档 `rerank.backend: llm` | 与云端 embedding 同模型同维度；7B 非思考型，中文够用；本地跑 LLM 精排不要钱，解析失败已有 `fallback` 兜底 |
+| 2027-01-02 | **`ollama pull` 被 Clash fake-IP 挡住**（`redirect target not allowed: … resolves to non-public 198.18.0.58`）→ 起一个「走 HTTP 代理的临时 `ollama serve`」（`OLLAMA_HOST=127.0.0.1:11499` + `HTTPS_PROXY`）用 `/api/pull` 拉，模型目录 `~/.ollama/models` 与 11434 共享 | 代理必须挂在 **server 进程**上（CLI 只是把请求发给 server）；写进 `docs/LOCAL_MODEL.md` 第 2 节，换机器/换代理软件还会遇到 |
 
 ## 7. 环境注意
 
 - Node **v24.14.0**；`promptfoo`（选做评估）要求 ≥24.15，用到时再升级。
 - pnpm 10 默认拦截依赖 build scripts（`esbuild@0.28.2` 被忽略，目前不影响 vitest；报错时 `pnpm approve-builds`）。
 - `DEV_SPEC.md` 里 7 个 `✅` 是**原项目**的进度标记，不代表本仓库进度；本仓库进度只看 `LEARNING_PLAN.md` 第 7 节。
+- 本机 Ollama 0.40.26 + 已装 `bge-m3`（embedding 1024 维）/ `qwen2.5:7b`（LLM）。**系统代理是 Clash（127.0.0.1:7897，fake-IP 模式）**：
+  `ollama pull` 会因 SSRF 校验报 `redirect target not allowed … non-public 198.18.0.x`，拉模型要用「走代理的临时 `ollama serve` + `/api/pull`」，见 `docs/LOCAL_MODEL.md` 第 2 节。
+- `run_commands` 的 shell 集成仍坏（exit 130 + 回放旧屏），且工具会向前台进程发 SIGINT：长任务要用
+  `nohup sh /tmp/x.sh > /tmp/out.txt 2>&1 & disown`，且脚本里加 `trap '' INT`，结果用 `read_files` 读 `/tmp/out.txt`。

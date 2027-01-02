@@ -1,0 +1,97 @@
+# =============================================================================
+# 本地闭环配置档：全部推理都走本机 Ollama（不联网、不花钱）
+#
+# 用法（任何 CLI 都吃 `--settings`）：
+#   pnpm ingest   --settings config/settings.ollama.yaml --collection local --path docs/lessons
+#   pnpm query    --settings config/settings.ollama.yaml --collection local --query "BM25 里的 k1 是干什么的" --verbose
+#   pnpm evaluate --settings config/settings.ollama.yaml --collection local --test-set tests/fixtures/golden_test_set.real.json
+#   pnpm dev config/settings.ollama.yaml        # MCP Server（stdio）也用这份配置
+#
+# 前提：本机 Ollama 已起（http://localhost:11434），且已 pull 两个模型：
+#   ollama pull bge-m3        # embedding，1024 维
+#   ollama pull qwen2.5:7b    # LLM（精炼 / 元数据 / LLM rerank / LLM-as-judge）
+# 拉不下来（如报 "redirect target not allowed … non-public 198.18.0.58"）= 代理 fake-IP 挡了 SSRF 校验，
+# 解法与完整操作手册见 docs/LOCAL_MODEL.md。
+#
+# 与 config/settings.yaml（云端模板）的三处**故意不同**：
+#  1. provider 全部换成 ollama，不需要 api_key；
+#  2. 所有落盘路径指到 `./data/local/...`（vector_store / ingestion.paths / trace），
+#     这样本地向量与云端（`./data/`）互不污染 —— 两套 embedding 不能混在一张表里；
+#  3. 语料集合用 `local`（而不是 cloud 那套 `corpus` / `golden`）。
+# 注意：loadSettings 只合并同名的 `*.local.yaml`（即 config/settings.ollama.local.yaml），
+# 所以本文件和 config/settings.local.yaml（云端凭据）互不影响。
+# =============================================================================
+
+llm:
+  provider: ollama
+  model: qwen2.5:7b
+  base_url: http://localhost:11434
+  temperature: 0
+  max_tokens: 4096
+
+embedding:
+  provider: ollama
+  model: bge-m3
+  base_url: http://localhost:11434
+  dimensions: 1024            # bge-m3 的输出维度（换模型要一起改，LanceDB 写前会校验维度）
+
+# 不配 vision 段 = 不做图片描述（ingestion.image_captioning.enabled=false）；
+# 想在本地试多模态：pull 一个 VL 模型，再打开下面这段
+# vision:
+#   provider: openai                       # 走 Ollama 的 OpenAI 兼容端点
+#   model: qwen2.5vl:3b
+#   api_key: ollama                        # 占位：OpenAIVisionLLM 要求 api_key 非空
+#   base_url: http://localhost:11434/v1
+#   max_tokens: 2048
+
+vector_store:
+  backend: lancedb
+  persist_directory: ./data/local/lancedb
+  collection_name: knowledge_hub
+
+retrieval:
+  sparse_backend: bm25
+  fusion_algorithm: rrf
+  dense_top_k: 20
+  sparse_top_k: 20
+  fusion_top_k: 10
+  rrf_k: 60
+  k1: 1.2
+  b: 0.75
+
+rerank:
+  # 本地模型跑 LLM rerank 不要钱、不加延迟到外网；小模型解析失败会**回退到融合排序**（fallback=true）
+  # 想只看 RRF 融合顺序（不调 LLM）：`--no-rerank`，或把这里改成 none
+  backend: llm
+  top_k: 5
+
+evaluation:
+  backends: [custom_metrics]    # 想加 LLM-as-judge：改成 [custom_metrics, llm_judge]（每条样本一次 chat）
+  metrics: [hit_rate, mrr, ndcg]
+  thresholds:
+    hit_rate: 0.9
+    mrr: 0.8
+    ndcg: 0.85
+
+observability:
+  log_level: INFO
+  trace_enabled: true
+  trace_file: ./logs/traces.local.jsonl
+  structured_logging: true
+
+ingestion:
+  chunk_size: 1000
+  chunk_overlap: 200
+  splitter: recursive
+  batch_size: 100
+  chunk_refiner:
+    use_llm: false              # 本地 7B 也能开，但每个 chunk 一次 chat → 慢（约 5~15s / chunk）
+  metadata_enricher:
+    use_llm: false
+  image_captioning:
+    enabled: false
+  paths:
+    images_dir: ./data/local/images
+    bm25_dir: ./data/local/bm25
+    integrity_db: ./data/local/ingestion_history.db
+    image_db: ./data/local/image_index.db
