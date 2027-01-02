@@ -101,6 +101,7 @@ describe('课 7 切片 3 · CompositeEvaluator', () => {
     expect(report.metrics.map((metric) => metric.metric)).toEqual([
       'hit_rate',
       'mrr',
+      'ndcg',
       'context_precision',
     ]);
     // 指标值原样透传（不在这一层重算 / 取平均）

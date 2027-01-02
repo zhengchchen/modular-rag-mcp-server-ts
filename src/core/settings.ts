@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
+import { DEFAULT_EVAL_THRESHOLDS } from '@/core/evaluation/thresholds';
+
 // ---------------------------------------------------------------------------
 // 1. Schema（契约）：required = 必须显式选择；default = 有合理默认值的可调参数
 // ---------------------------------------------------------------------------
@@ -86,6 +88,18 @@ const RerankSettingsSchema = z.object({
 const EvaluationSettingsSchema = z.object({
   backends: z.array(z.enum(['custom_metrics', 'ragas', 'deepeval'])).default(['custom_metrics']),
   metrics: z.array(z.string()).default([]),
+  /**
+   * 达标线（课 7 · spec 4.3 L1216：Hit Rate@K ≥ 0.9 / MRR ≥ 0.8 / NDCG@K ≥ 0.85）。
+   * 为什么进配置：调阈值是评估的日常动作（同 `retrieval.k1/b` 的先例）；
+   * 只给一项时其余仍取默认（内层字段各自有 `.default()`）。
+   */
+  thresholds: z
+    .object({
+      hit_rate: z.number().min(0).max(1).default(DEFAULT_EVAL_THRESHOLDS.hit_rate),
+      mrr: z.number().min(0).max(1).default(DEFAULT_EVAL_THRESHOLDS.mrr),
+      ndcg: z.number().min(0).max(1).default(DEFAULT_EVAL_THRESHOLDS.ndcg),
+    })
+    .default(DEFAULT_EVAL_THRESHOLDS),
 });
 
 const ObservabilitySettingsSchema = z.object({

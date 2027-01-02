@@ -142,7 +142,7 @@ describe('课 7 切片 2 · EvalRunner', () => {
       matchedRank: 1,
     });
     const report = run.reports[0]!;
-    expect(report.metrics.map((metric) => metric.metric)).toEqual(['hit_rate', 'mrr']);
+    expect(report.metrics.map((metric) => metric.metric)).toEqual(['hit_rate', 'mrr', 'ndcg']);
     expect(report.metrics.find((metric) => metric.metric === 'hit_rate')?.value).toBe(1);
     expect(report.metrics.find((metric) => metric.metric === 'mrr')?.value).toBe(1);
   });

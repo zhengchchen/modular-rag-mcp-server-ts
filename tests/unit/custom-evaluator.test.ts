@@ -67,16 +67,16 @@ describe('B6 · CustomEvaluator 指标算法', () => {
     expect(metricOf(report, 'mrr')?.details[0]?.firstHitRank).toBe(2);
   });
 
-  it('全部命中第一名 → [1, 1]；全部没命中 → [0, 0]', async () => {
+  it('全部命中第一名 → [1, 1, 1]；全部没命中 → [0, 0, 0]', async () => {
     const good = await new CustomEvaluator().evaluate([
       { query: 'q', expectedIds: ['a'], retrievedIds: ['a'] },
     ]);
-    expect(good.metrics.map((item) => item.value)).toEqual([1, 1]);
+    expect(good.metrics.map((item) => item.value)).toEqual([1, 1, 1]);
 
     const bad = await new CustomEvaluator().evaluate([
       { query: 'q', expectedIds: ['a'], retrievedIds: ['b'] },
     ]);
-    expect(bad.metrics.map((item) => item.value)).toEqual([0, 0]);
+    expect(bad.metrics.map((item) => item.value)).toEqual([0, 0, 0]);
   });
 
   it('默认算全部支持指标（顺序 = hit_rate, mrr）', async () => {
@@ -113,9 +113,50 @@ describe('B6 · CustomEvaluator 指标算法', () => {
   });
 
   it('options.metrics 传不支持指标 → 也抛 LibsError（不静默跳过）', async () => {
-    await expect(new CustomEvaluator().evaluate(CASES, { metrics: ['ndcg'] })).rejects.toThrow(
-      /不支持这些指标/,
+    await expect(
+      new CustomEvaluator().evaluate(CASES, { metrics: ['faithfulness'] }),
+    ).rejects.toThrow(/不支持这些指标/);
+  });
+
+  it('NDCG@K（二值相关性）：命中排第 1 → 1；排第 3 → 1/log2(4) = 0.5；没命中 → 0', async () => {
+    const atFirst = await new CustomEvaluator({ metrics: ['ndcg'] }).evaluate([
+      { query: 'q1', expectedIds: ['a'], retrievedIds: ['a', 'b'] },
+    ]);
+    expect(metricOf(atFirst, 'ndcg')?.value).toBeCloseTo(1, 10);
+
+    const atThird = await new CustomEvaluator({ metrics: ['ndcg'] }).evaluate([
+      { query: 'q2', expectedIds: ['x'], retrievedIds: ['b', 'c', 'x'] },
+    ]);
+    expect(metricOf(atThird, 'ndcg')?.value).toBeCloseTo(1 / Math.log2(4), 10);
+
+    const missed = await new CustomEvaluator({ metrics: ['ndcg'] }).evaluate([
+      { query: 'q3', expectedIds: ['z'], retrievedIds: ['b', 'c'] },
+    ]);
+    expect(metricOf(missed, 'ndcg')?.value).toBe(0);
+  });
+
+  it('NDCG@K：多个相关 chunk 时按理想排序归一（1.5 / (1 + 1/log2(3))）', async () => {
+    const report = await new CustomEvaluator({ metrics: ['ndcg'] }).evaluate([
+      { query: 'q', expectedIds: ['a', 'b'], retrievedIds: ['b', 'x', 'a'] },
+    ]);
+
+    const expectedDcg = 1 + 1 / Math.log2(4); // b 在第 1、a 在第 3
+    const idealDcg = 1 + 1 / Math.log2(3);
+    expect(metricOf(report, 'ndcg')?.value).toBeCloseTo(expectedDcg / idealDcg, 10);
+  });
+
+  it('NDCG@K：topK 截断后命中被切掉 → 0；且 K 也约束理想排序的长度', async () => {
+    const truncated = await new CustomEvaluator({ metrics: ['ndcg'] }).evaluate(
+      [{ query: 'q', expectedIds: ['x'], retrievedIds: ['a', 'b', 'x'] }],
+      { topK: 2 },
     );
+    expect(metricOf(truncated, 'ndcg')?.value).toBe(0);
+
+    // 2 个相关答案、但系统只返回 1 条且正好命中 → 理想排序也只有 1 条可放 → 1
+    const shortList = await new CustomEvaluator({ metrics: ['ndcg'] }).evaluate([
+      { query: 'q', expectedIds: ['a', 'b'], retrievedIds: ['a'] },
+    ]);
+    expect(metricOf(shortList, 'ndcg')?.value).toBeCloseTo(1, 10);
   });
 
   it('topK 非法（0 / 小数）→ LibsError', async () => {
