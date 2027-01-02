@@ -45,6 +45,19 @@ export interface BatchProcessorOptions {
   readonly sparse: SparseEncoder;
 }
 
+/**
+ * F5 · 批进度回调（课 8 G4 的进度条要用）。
+ *
+ * 为什么由 BatchProcessor 报而不是管线自己算：**批数是它决定的**（`splitBatches` 在里面），
+ * 管线在外面 `Math.ceil(len / batch_size)` 重算一遍就成了两份真相。
+ * `batch` 从 1 开始（「第 1/3 批」），空输入一批都不跑 → 两个回调一次都不调。
+ */
+export interface BatchProgressOptions {
+  /** 批次规划好后立刻调一次（`total` = 批数）—— 「0/3」这条起始事件由它给出 */
+  readonly onStart?: (total: number) => void;
+  readonly onBatch?: (batch: number, total: number) => void;
+}
+
 export class BatchProcessor {
   readonly batchSize: number;
 
@@ -60,11 +73,19 @@ export class BatchProcessor {
 
   /**
    * 把 chunks 编码成 `ChunkRecord[]`（等长、同序，两路向量都有）。
+   * @param options.onBatch F5 的批进度回调（**先合并完再调**：报了第 k 批就是真有 k 批进 records 了）
    * @throws LibsError / 底层错误 任一批失败即整体失败（调用方记 failed 并重试整份文档）
    */
-  async process(chunks: readonly Chunk[], trace: TraceContext): Promise<ChunkRecord[]> {
+  async process(
+    chunks: readonly Chunk[],
+    trace: TraceContext,
+    options: BatchProgressOptions = {},
+  ): Promise<ChunkRecord[]> {
     const batches = splitBatches(chunks, this.batchSize);
     const records: ChunkRecord[] = [];
+    if (batches.length > 0) {
+      options.onStart?.(batches.length);
+    }
 
     await trace.measure(
       'batch_processor',
@@ -83,6 +104,7 @@ export class BatchProcessor {
             data,
           );
           records.push(...mergeBatch(batch, dense, sparse));
+          options.onBatch?.(index + 1, batches.length);
         }
       },
       { chunk_count: chunks.length, batch_count: batches.length },

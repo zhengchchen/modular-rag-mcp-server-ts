@@ -67,6 +67,33 @@ import { getLogger, type Logger } from '@/observability/logger';
 /** 会「抛错 → 记 failed → 包成 IngestionError」的 5 个阶段（integrity 在最前面，单独处理） */
 export type IngestionStage = 'load' | 'split' | 'transform' | 'encode' | 'store';
 
+/**
+ * F5 · 进度回调（DEV_SPEC 3.1.1 L298~305 的 `on_progress(stage, current, total)`）。
+ *
+ * 课 6 只做了 F1~F4，F5 一直欠着 —— 它是 Dashboard「Ingestion 管理」页进度条的前置
+ * （没它就只能干等，LLM 精炼 + 逐批 embedding 动辄几十秒）。
+ *
+ * 两条约定（`tests/integration/ingestion-progress.test.ts` 钉住）：
+ *  1. **每个阶段先报 `current=0`**，之后每完成一步 `current` 递增到 `total`
+ *     （`total` = 该阶段步数：load/split 单步 = 1，transform = 变换数，encode = 批数，store = 3）；
+ *  2. **旁路**：回调抛错只 `warn`，绝不影响摄取本身 —— 同 trace collector 的纪律，
+ *     进度条组件坏了不该让一次花钱的摄取失败。
+ */
+export type IngestionProgressStage = IngestionStage | 'integrity';
+
+export interface IngestionProgress {
+  readonly stage: IngestionProgressStage;
+  readonly current: number;
+  readonly total: number;
+}
+
+export type ProgressCallback = (progress: IngestionProgress) => void;
+
+/** `ingest()` 的第二参：只放「运行时关心的事」，不放「要摄取什么」（那是 `IngestInput`） */
+export interface IngestOptions {
+  readonly onProgress?: ProgressCallback;
+}
+
 export interface IngestionErrorOptions {
   readonly filePath: string;
   readonly collection: string;
@@ -185,9 +212,10 @@ export class IngestionPipeline {
    * @throws LibsError collection 名非法 / 读文件算指纹失败
    * @throws IngestionError 任一阶段失败（已记 failed，可重试）
    */
-  async ingest(input: IngestInput): Promise<IngestionResult> {
+  async ingest(input: IngestInput, options: IngestOptions = {}): Promise<IngestionResult> {
     const collection = assertCollectionName(input.collection);
     const filePath = input.path;
+    const onProgress = options.onProgress;
     const startedAt = Date.now();
     const trace = new TraceContext({ traceType: 'ingestion' });
     this.logger.info('ingestion 开始', {
@@ -198,6 +226,7 @@ export class IngestionPipeline {
 
     // ── 1) 指纹 + 幂等（最前面，跳过才是真省钱）───────────────────────────
     const integrityStarted = Date.now();
+    this.emitProgress(onProgress, 'integrity', 0, 1);
     const fileHash = await this.integrity.computeSha256(filePath);
     const skipped =
       input.force !== true && (await this.integrity.shouldSkip(fileHash, collection));
@@ -205,6 +234,7 @@ export class IngestionPipeline {
       durationMs: Date.now() - integrityStarted,
       data: { file_hash: fileHash, skipped, force: input.force === true },
     });
+    this.emitProgress(onProgress, 'integrity', 1, 1);
 
     if (skipped) {
       const history = await this.integrity.getHistory(fileHash, collection);
@@ -235,12 +265,15 @@ export class IngestionPipeline {
 
     // ── 2) load：解析成 Document ──────────────────────────────────────────
     const document = await this.stage('load', ctx, trace, async () => {
+      this.emitProgress(onProgress, 'load', 0, 1);
       const loader = this.loaderFactory(filePath, {
         imagesDir: this.imagesDirOf(collection),
       });
-      return await trace.measure('load', async () => await loader.load(filePath), {
+      const loaded = await trace.measure('load', async () => await loader.load(filePath), {
         file_path: filePath,
       });
+      this.emitProgress(onProgress, 'load', 1, 1);
+      return loaded;
     });
 
     // ── 3) split：Document → Chunk[]（id / metadata / 图片分发都在 C4）─────
@@ -250,11 +283,13 @@ export class IngestionPipeline {
       ctx,
       trace,
       async () => {
+        this.emitProgress(onProgress, 'split', 0, 1);
         const split = await trace.measure(
           'split',
           async () => await this.chunker.splitDocument(document),
           { doc_id: document.id },
         );
+        this.emitProgress(onProgress, 'split', 1, 1);
         return stampCollection(split, collection);
       },
     );
@@ -263,8 +298,15 @@ export class IngestionPipeline {
     const transformed = await this.stage('transform', ctx, trace, async () => {
       const transformStarted = Date.now();
       let current = chunks;
-      for (const transform of this.transforms) {
+      const transformTotal = Math.max(1, this.transforms.length);
+      this.emitProgress(onProgress, 'transform', 0, transformTotal);
+      for (const [index, transform] of this.transforms.entries()) {
         current = await transform.transform(current, trace);
+        this.emitProgress(onProgress, 'transform', index + 1, transformTotal);
+      }
+      // 空变换链 = 单步走完（别让进度条永远停在 0/1）
+      if (this.transforms.length === 0) {
+        this.emitProgress(onProgress, 'transform', 1, transformTotal);
       }
       trace.recordStage('transform', {
         durationMs: Date.now() - transformStarted,
@@ -284,9 +326,16 @@ export class IngestionPipeline {
       ctx,
       trace,
       async () =>
-        await trace.measure('encode', async () => await this.encoder.process(transformed, trace), {
-          chunk_count: transformed.length,
-        }),
+        await trace.measure(
+          'encode',
+          async () =>
+            await this.encoder.process(transformed, trace, {
+              // F5：批数由 BatchProcessor 自己报（唯一的真相），管线不重算
+              onStart: (total) => this.emitProgress(onProgress, 'encode', 0, total),
+              onBatch: (batch, total) => this.emitProgress(onProgress, 'encode', batch, total),
+            }),
+          { chunk_count: transformed.length },
+        ),
     );
 
     // ── 6) store：向量库 / BM25 / 图片登记（三处都幂等）────────────────────
@@ -295,26 +344,31 @@ export class IngestionPipeline {
       'store',
       ctx,
       trace,
-      async () =>
-        await trace.measure(
+      async () => {
+        this.emitProgress(onProgress, 'store', 0, 3);
+        return await trace.measure(
           'store',
           async () => {
             const vectorCount = await this.vectorUpserter.upsert(records, trace);
+            this.emitProgress(onProgress, 'store', 1, 3);
             const bm25 = await trace.measure(
               'bm25_upsert',
               async () => await this.bm25Indexer.upsert(collection, this.encodingsOf(records)),
               { chunk_count: records.length },
             );
+            this.emitProgress(onProgress, 'store', 2, 3);
             const imageCount = await trace.measure(
               'image_register',
               async () =>
                 await this.imageStorage.register(collection, images, { docHash: fileHash }),
               { image_count: images.length },
             );
+            this.emitProgress(onProgress, 'store', 3, 3);
             return { vectorCount, bm25TermCount: bm25.term_count, imageCount };
           },
           { chunk_count: records.length },
-        ),
+        );
+      },
     );
 
     // ── 7) 记账（**最后**才记 success：中途失败要能重试）───────────────────
@@ -352,6 +406,34 @@ export class IngestionPipeline {
   close(): void {
     this.integrity.close();
     this.imageStorage.close();
+  }
+
+  /**
+   * 课 8 · F5 进度上报（**旁路**：回调抛错只 warn，绝不影响摄取）。
+   *
+   * 为什么不把 `onProgress?.(...)` 直接散在各处：一是每处都要 try/catch，
+   * 二是错误信息要统一（排障时一句「进度回调失败」就能定位不是管线的问题）。
+   */
+  private emitProgress(
+    onProgress: ProgressCallback | undefined,
+    stage: IngestionProgressStage,
+    current: number,
+    total: number,
+  ): void {
+    if (onProgress === undefined) {
+      return;
+    }
+    try {
+      onProgress({ stage, current, total });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn('进度回调失败（已忽略，不影响摄取）', {
+        stage,
+        current,
+        total,
+        error: reason,
+      });
+    }
   }
 
   /**

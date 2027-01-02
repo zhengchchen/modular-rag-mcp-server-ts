@@ -198,3 +198,42 @@ describe('C10 · BatchProcessor', () => {
     expect(embedding.calls.map((call) => call.length)).toEqual([2, 1]);
   });
 });
+
+describe('C10 + F5 · BatchProcessor 的批进度回调（Dashboard 进度条要用）', () => {
+  it('onBatch 每批完成后调一次，参数是「第几批（1-based）/ 共几批」', async () => {
+    const embedding = new FakeEmbedding({ dimensions: 4 });
+    const seen: Array<[number, number]> = [];
+
+    const records = await processor(embedding, 2).process(
+      makeChunks(['a1', 'a2', 'a3', 'a4', 'a5']),
+      new TraceContext(),
+      { onBatch: (batch, total) => seen.push([batch, total]) },
+    );
+
+    expect(records).toHaveLength(5);
+    expect(seen).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
+  it('空输入 → 一批都没跑，onBatch 一次都不调', async () => {
+    const seen: Array<[number, number]> = [];
+
+    await processor(new FakeEmbedding(), 2).process([], new TraceContext(), {
+      onBatch: (batch, total) => seen.push([batch, total]),
+    });
+
+    expect(seen).toEqual([]);
+  });
+
+  it('不传第三个参数 → 行为不变（结果照旧）', async () => {
+    const records = await processor(new FakeEmbedding({ dimensions: 2 }), 2).process(
+      makeChunks(['a1', 'a2', 'a3']),
+      new TraceContext(),
+    );
+
+    expect(records.map((record) => record.id)).toEqual(makeChunks(['a1', 'a2', 'a3']).map((c) => c.id));
+  });
+});
