@@ -84,6 +84,8 @@ export async function createQueryEngine(
       vectorStore,
       k1: settings.retrieval.k1,
       b: settings.retrieval.b,
+      // 跨集合合并（无 collection 时）用的 RRF 平滑常数：与 D4 融合同一把口径
+      rrfK: settings.retrieval.rrf_k,
     }),
     ...(deps.logger === undefined ? {} : { logger: deps.logger }),
   });

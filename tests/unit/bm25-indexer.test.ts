@@ -386,3 +386,29 @@ describe('E5 · listChunkIds（枚举集合里的 chunk id —— E5 取文档�
     await expect(indexer().listChunkIds('../evil')).rejects.toThrow(LibsError);
   });
 });
+
+describe('稀疏 fan-out · listCollections（有哪些集合的索引 —— 无 collection 时靠它逐个查）', () => {
+  it('两个集合都有索引 → 都列出来（字典序）', async () => {
+    const index = indexer();
+    await index.build('docs', CORPUS);
+    await index.build('other', [sparse('x1', { alpha: 1 }, 1)]);
+
+    expect(await index.listCollections()).toEqual(['docs', 'other']);
+  });
+
+  it('目录还不存在（一次都没摄取过）→ []，不抛错', async () => {
+    expect(await indexer().listCollections()).toEqual([]);
+  });
+
+  it('只认合法集合名的 *.json：`.tmp` 中间文件 / 非法名字 / 非 json 都不算', async () => {
+    const bm25Dir = join(tempDir(), 'bm25');
+    const index = new BM25Indexer({ bm25Dir });
+    await index.build('docs', CORPUS);
+    writeFileSync(join(bm25Dir, 'docs.json.tmp'), '{}', 'utf8');
+    writeFileSync(join(bm25Dir, 'has space.json'), '{}', 'utf8');
+    writeFileSync(join(bm25Dir, '_leading.json'), '{}', 'utf8');
+    writeFileSync(join(bm25Dir, 'notes.txt'), 'x', 'utf8');
+
+    expect(await index.listCollections()).toEqual(['docs']);
+  });
+});

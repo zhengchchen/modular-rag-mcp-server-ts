@@ -27,7 +27,7 @@
  * 不维护「增量计数器」—— 重算 O(postings) 对一个集合来说毫秒级，而增量计数一旦漂移
  * 就是静默的错分（面试里也更好讲：宁可算，不要记）。
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { z } from 'zod';
@@ -35,7 +35,7 @@ import { z } from 'zod';
 import type { Settings } from '@/core/settings';
 import { DEFAULT_INGESTION_PATHS } from '@/core/settings';
 import type { SparseEncoding } from '@/ingestion/embedding/sparse_encoder';
-import { assertCollectionName } from '@/ingestion/storage/collection_name';
+import { COLLECTION_NAME_RE, assertCollectionName } from '@/ingestion/storage/collection_name';
 import { LibsError } from '@/libs/errors';
 
 /** 索引文件格式版本（将来改形状时靠它判断「这是旧文件」） */
@@ -176,6 +176,38 @@ export class BM25Indexer {
       }
     }
     return [...ids].sort();
+  }
+
+  /**
+   * 枚举 `bm25_dir` 里**已有索引**的集合（= 有哪些 `{collection}.json`）。
+   *
+   * 为什么需要它：BM25 索引是**每集合一个文件**，而查询侧常常不带 collection
+   * （MCP 的 `query_knowledge_hub` 里它是可选参数）。没有名单，稀疏路就只能「跳过」——
+   * 那就是「Dense 有结果、Sparse 永远 0」的根因。
+   *
+   * 为什么名单取自**索引目录**而不是 sqlite 摄取历史：索引文件才是「能不能查」的事实来源
+   * （历史被删但索引还在 → 历史说不存在、实际能查到；反之文档删了但索引还在 → `load` 出来照样能打分，
+   * 只是 `getByIds` 取不到正文，由调用方按「向量库里没有」丢掉）。
+   *
+   * 三条过滤规则：只认 `*.json`（原子写的 `.json.tmp` 中间文件不算）/ 名字过
+   * `COLLECTION_NAME_RE`（不是合法集合名的文件直接忽略，不抛错）/ 字典序（顺序确定，便于断言）。
+   */
+  async listCollections(): Promise<string[]> {
+    let entries: string[];
+    try {
+      entries = await readdir(this.bm25Dir);
+    } catch (error) {
+      if (isNotFound(error)) {
+        return []; // 一次都没摄取过：目录还不存在（不是错误）
+      }
+      throw new LibsError(`枚举 BM25 索引目录失败：${this.bm25Dir}`, { cause: error });
+    }
+
+    return entries
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => name.slice(0, -'.json'.length))
+      .filter((name) => COLLECTION_NAME_RE.test(name))
+      .sort();
   }
 
   // -------------------------------------------------------------------------

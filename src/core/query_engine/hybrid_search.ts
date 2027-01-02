@@ -12,8 +12,9 @@
  *     代价是候选要多取一点（`dense_top_k` / `sparse_top_k` 默认 20 > `fusion_top_k` 10），
  *     所以**先过滤再截断**（顺序反了会在「滤掉第一名」时白给一个空结果）。
  *  3. **`collection` 的来源有两个**：`filters.collection`（一次查询一个集合，CLI / MCP 用法）
- *     或构造时的 `defaultCollection`（服务长期只服务一个集合）。都没有 → **跳过稀疏路**
- *     （没有集合名就不知道该读哪个 `{collection}.json`），只走语义路 + warn。
+ *     或构造时的 `defaultCollection`（服务长期只服务一个集合）。都**没有**时走
+ *     `sparseRetriever.retrieveAll(...)`：枚举 `bm25_dir` 里所有集合各查一遍再按名次合并
+ *     （旧行为是「跳过稀疏路」，结果就是 Dense 有 10 条、Sparse 永远 0 条 —— 见 sparse_retriever 文件头第 4 条）。
  *  4. **`fusion` 可注入**：默认就是纯函数 `rrfFuse`。spec 里 `HybridSearch.__init__` 收一个
  *     fusion 对象，TS 版把它降级成「一个函数」——它没有状态，不需要对象壳子；
  *     真要换 `weighted_sum` 也只是换这个函数。
@@ -38,6 +39,17 @@ export interface DenseRetrieverLike {
 export interface SparseRetrieverLike {
   retrieve(
     collection: string,
+    keywords: readonly string[],
+    topK: number,
+    trace?: TraceContext,
+  ): Promise<RetrievalResult[]>;
+  /**
+   * 没有集合名时的稀疏召回（D3 的 `retrieveAll`）：**必选**。
+   *
+   * 为什么不做成可选（缺了就跳过）：那样「稀疏路永远空」的坑会换个地方再出现 ——
+   * 替身忘记实现它，测试还是绿的。宁可让测试替身也实现一遍。
+   */
+  retrieveAll(
     keywords: readonly string[],
     topK: number,
     trace?: TraceContext,
@@ -202,15 +214,23 @@ export class HybridSearch {
     return lists;
   }
 
-  /** 稀疏路：没有集合名就跳过（不知道该读哪个 `{collection}.json`） */
+  /**
+   * 稀疏路：
+   *  - 有集合名（`filters.collection` 或 `defaultCollection`）→ 只查那个 `{collection}.json`；
+   *  - 没有集合名 → `retrieveAll`：枚举 `bm25_dir` 里所有集合各查一遍，按名次合并
+   *    （不能跳过：dense 是查全表的，跳过就等于「不限集合时永远只有语义一路」）。
+   */
   private async retrieveSparse(
     processed: ProcessedQuery,
     collection: string | undefined,
     trace?: TraceContext,
   ): Promise<RetrievalResult[]> {
     if (collection === undefined) {
-      this.logger.warn('未提供 collection，跳过稀疏召回（只走语义路）', {});
-      return [];
+      return await this.sparseRetriever.retrieveAll(
+        processed.keywords,
+        this.retrieval.sparse_top_k,
+        trace,
+      );
     }
     return await this.sparseRetriever.retrieve(
       collection,

@@ -20,11 +20,12 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { bm25Idf } from '@/core/query_engine/bm25_scorer';
-import { SparseRetriever } from '@/core/query_engine/sparse_retriever';
+import { SparseRetriever, mergeRankedLists } from '@/core/query_engine/sparse_retriever';
 import { TraceContext } from '@/core/trace/trace_context';
 import type { Chunk } from '@/core/types';
 import { SparseEncoder } from '@/ingestion/embedding/sparse_encoder';
 import { BM25Indexer } from '@/ingestion/storage/bm25_indexer';
+import { LibsError } from '@/libs/errors';
 
 import { InMemoryVectorStore } from '../fixtures/vector_store';
 
@@ -214,5 +215,126 @@ describe('课 4 · D3 SparseRetriever', () => {
     const b = await noLengthNorm.retrieve('tune', ['词'], 2);
 
     expect(a[0]?.score).not.toBeCloseTo(b[0]?.score ?? Number.NaN, 10);
+  });
+});
+
+/**
+ * 修复「Sparse 永远空」：查询不带 collection 时（MCP 的 `query_knowledge_hub` 里它是可选的），
+ * 旧行为是**跳过稀疏路** → 页面上 Dense 有 10 条、Sparse 0 条。
+ * 新行为：枚举 `bm25_dir` 里所有集合各查一遍，再**按名次**合并（跨集合 BM25 分数量纲不可比）。
+ */
+describe('修复 · retrieveAll（无集合名 → 跨集合稀疏召回 + 名次合并）', () => {
+  const OTHER: Array<[string, string]> = [['o1', 'bm25 另一 个 集合 内容']];
+
+  /** docs（c1/c2/c3）+ other（o1）；`dup` 再收一份 c2，用来验「同名次分叠加」 */
+  async function multiHarness(options: { skipIndex?: boolean; dup?: boolean } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'rag-sparse-all-'));
+    dirs.push(dir);
+    const indexer = new BM25Indexer({ bm25Dir: join(dir, 'bm25') });
+    const store = new InMemoryVectorStore('knowledge_hub');
+    const encoder = new SparseEncoder({
+      tokenize: (text) => text.split(/\s+/).filter((token) => token !== ''),
+    });
+    const chunksOf = (rows: Array<[string, string]>): Chunk[] =>
+      rows.map(([id, text]) => ({
+        id,
+        text,
+        metadata: {},
+        start_offset: 0,
+        end_offset: text.length,
+      }));
+
+    if (options.skipIndex !== true) {
+      await indexer.build('docs', encoder.encode(chunksOf(CORPUS)));
+      await indexer.build('other', encoder.encode(chunksOf(OTHER)));
+      if (options.dup === true) {
+        await indexer.build('dup', encoder.encode(chunksOf([['c2', 'bm25 擅长 关键词 精确 匹配']])));
+      }
+    }
+    await store.upsert(
+      [...CORPUS, ...OTHER].map(([id, text]) => ({
+        id,
+        text,
+        vector: [1, 0, 0, 0],
+        metadata: { collection: 'docs' },
+      })),
+    );
+
+    return {
+      retriever: new SparseRetriever({ bm25Indexer: indexer, vectorStore: store }),
+      store,
+    };
+  }
+
+  it('两个集合都命中 → 合并成一份（正文由向量库按 id 取回）', async () => {
+    const h = await multiHarness();
+
+    const results = await h.retriever.retrieveAll(['bm25'], 5);
+
+    // 每个集合内的第 1 名 → 名次分相同 → 同分按 chunk_id 升序（确定性）
+    expect(results.map((result) => result.chunk_id)).toEqual(['c2', 'o1']);
+    expect(results[0]?.text).toBe('bm25 擅长 关键词 精确 匹配');
+    expect(results[1]?.text).toBe('bm25 另一 个 集合 内容');
+  });
+
+  it('合并后的分是**名次分** 1/(k+1)（不是 BM25 分 —— 跨集合量纲不可比）', async () => {
+    const h = await multiHarness();
+
+    const results = await h.retriever.retrieveAll(['bm25'], 5);
+
+    for (const result of results) {
+      expect(result.score).toBeCloseTo(1 / (60 + 1), 12);
+    }
+  });
+
+  it('同一个 chunk 在两个集合里都命中 → 名次分叠加（2/(k+1)）', async () => {
+    const h = await multiHarness({ dup: true });
+
+    const results = await h.retriever.retrieveAll(['bm25'], 5);
+
+    expect(results.map((result) => result.chunk_id)).toEqual(['c2', 'o1']);
+    expect(results[0]?.score).toBeCloseTo(2 / (60 + 1), 12);
+    expect(results[1]?.score).toBeCloseTo(1 / (60 + 1), 12);
+  });
+
+  it('topK 是「合并后」的条数上限', async () => {
+    const h = await multiHarness();
+
+    const results = await h.retriever.retrieveAll(['bm25'], 1);
+
+    expect(results.map((result) => result.chunk_id)).toEqual(['c2']);
+  });
+
+  it('关键词为空 → []（一次盘都不读）', async () => {
+    const h = await multiHarness();
+
+    expect(await h.retriever.retrieveAll([], 3)).toEqual([]);
+  });
+
+  it('一个索引都没有（还没 ingest）→ []，不抛错', async () => {
+    const h = await multiHarness({ skipIndex: true });
+
+    expect(await h.retriever.retrieveAll(['bm25'], 3)).toEqual([]);
+  });
+
+  it('trace 记下「查了哪些集合」与「合并口径」（页面/排障要看得出这不是 BM25 分）', async () => {
+    const h = await multiHarness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieveAll(['bm25'], 5, trace);
+
+    const stages = trace.toDict().stages;
+    const load = stages.find((stage) => stage.stage === 'sparse.load');
+    expect(load?.data?.['collections']).toEqual(['docs', 'other']);
+
+    const score = stages.find((stage) => stage.stage === 'sparse.score');
+    expect(score?.data?.['merged_by']).toBe('rrf-rank');
+    expect(score?.data?.['hit_collections']).toEqual(['docs', 'other']);
+    expect(Array.isArray(score?.data?.['top'])).toBe(true);
+  });
+
+  it('mergeRankedLists：k 必须是正整数（配错要早炸，别静默算错分）', () => {
+    expect(() => mergeRankedLists([], 0)).toThrow(LibsError);
+    expect(() => mergeRankedLists([], 1.5)).toThrow(LibsError);
   });
 });

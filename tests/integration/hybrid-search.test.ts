@@ -124,10 +124,13 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
   return { hybrid, store, dense, sparse, embedding };
 }
 
-/** 会抛错的替身（只实现 retrieve 一个方法 → 结构化类型天然满足接口） */
+/** 会抛错的替身（单集合 / 跨集合两条路都抛 → 用来验降级） */
 function failing(message: string): DenseRetrieverLike & SparseRetrieverLike {
   return {
     retrieve: async () => {
+      throw new LibsError(message);
+    },
+    retrieveAll: async () => {
       throw new LibsError(message);
     },
   } as DenseRetrieverLike & SparseRetrieverLike;
@@ -188,25 +191,38 @@ describe('课 4 · D5 HybridSearch 编排', () => {
     expect(ids(results)).toEqual(['o1']);
   });
 
-  it('没有 collection → 跳过稀疏路（只走语义路），一次都不调 sparse', async () => {
+  it('没有 collection → 稀疏路走 `retrieveAll`（跨集合），不再跳过', async () => {
     const h = await harness();
-    let sparseCalls = 0;
+    let keywordsSeen: readonly string[] | null = null;
+    const spy: SparseRetrieverLike = {
+      retrieve: async () => {
+        throw new LibsError('没有 collection 时不该走单集合路径');
+      },
+      retrieveAll: async (keywords) => {
+        keywordsSeen = keywords;
+        return [];
+      },
+    };
     const counting = new HybridSearch({
       retrieval: RETRIEVAL,
       queryProcessor: new QueryProcessor({ tokenize: whitespace }),
       denseRetriever: h.dense,
-      sparseRetriever: {
-        retrieve: async () => {
-          sparseCalls += 1;
-          return [];
-        },
-      },
+      sparseRetriever: spy,
     });
 
     const results = await counting.search('向量 召回', 5);
 
-    expect(sparseCalls).toBe(0);
+    expect(keywordsSeen).toEqual(['向量', '召回']);
     expect(results.length).toBeGreaterThan(0); // dense 单路照样出结果
+  });
+
+  it('没有 collection + 有 BM25 索引 → 稀疏路真的命中（d1 两路都中 = 2/61）', async () => {
+    const h = await harness();
+
+    const results = await h.hybrid.search('向量 召回', 5);
+
+    const top = results.find((item) => item.chunk_id === 'd1');
+    expect(top?.score).toBeCloseTo(2 / (60 + 1), 12);
   });
 
   it('defaultCollection 可替代 filters.collection 给稀疏路用', async () => {
@@ -263,6 +279,10 @@ describe('课 4 · D5 HybridSearch 编排', () => {
       },
       sparseRetriever: {
         retrieve: async () => {
+          called.push('sparse');
+          return [];
+        },
+        retrieveAll: async () => {
           called.push('sparse');
           return [];
         },
