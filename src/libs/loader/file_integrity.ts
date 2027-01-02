@@ -163,6 +163,25 @@ FROM ingestion_history
 WHERE substr(file_hash, 1, 16) = ?
 ORDER BY updated_at DESC, collection ASC`;
 
+/**
+ * 课 8 · 文档列表（Dashboard「数据浏览器」）：按最近处理时间倒序。
+ * 与 `COLLECTION_STATS_SQL` 的区别：那个是**集合级聚合**，这个是**文档级明细**。
+ */
+const LIST_DOCUMENTS_SQL = `
+SELECT file_hash, collection, file_path, status, error_msg, chunk_count, updated_at
+FROM ingestion_history
+ORDER BY updated_at DESC, file_path ASC`;
+
+const LIST_DOCUMENTS_BY_COLLECTION_SQL = `
+SELECT file_hash, collection, file_path, status, error_msg, chunk_count, updated_at
+FROM ingestion_history
+WHERE collection = ?
+ORDER BY updated_at DESC, file_path ASC`;
+
+/** 课 8 · 删除记录（DocumentManager 协调删除的第 4 步；doc_id = file_hash 前 16 位） */
+const DELETE_BY_DOC_ID_SQL = `DELETE FROM ingestion_history WHERE substr(file_hash, 1, 16) = ?`;
+const DELETE_BY_DOC_ID_AND_COLLECTION_SQL = `DELETE FROM ingestion_history WHERE substr(file_hash, 1, 16) = ? AND collection = ?`;
+
 /** 默认实现：SQLite（WAL）。表在构造时按需建好 */
 export class SQLiteIntegrityChecker extends FileIntegrityChecker {
   readonly defaultCollection: string;
@@ -245,6 +264,35 @@ export class SQLiteIntegrityChecker extends FileIntegrityChecker {
    */
   async listHistoryByDocId(docId: string): Promise<IngestionHistoryRecord[]> {
     return this.db.prepare(HISTORY_BY_DOC_ID_SQL).all(docId) as unknown as IngestionHistoryRecord[];
+  }
+
+  /**
+   * 课 8 · 文档级列表（Dashboard「数据浏览器」/ DocumentManager.listDocuments）。
+   * `doc_id` 不在这里拼：它是 `file_hash` 的前 16 位，由调用方（DocumentManager）算 ——
+   * 本方法只管把行原样交出去。
+   */
+  async listDocuments(collection?: string): Promise<IngestionHistoryRecord[]> {
+    if (collection === undefined) {
+      return this.db.prepare(LIST_DOCUMENTS_SQL).all() as unknown as IngestionHistoryRecord[];
+    }
+    return this.db
+      .prepare(LIST_DOCUMENTS_BY_COLLECTION_SQL)
+      .all(collection) as unknown as IngestionHistoryRecord[];
+  }
+
+  /**
+   * 课 8 · 删掉某文档的处理记录（按 `doc_id` = `substr(file_hash,1,16)`，可选限定集合）。
+   * @returns 实际删除条数（0 = 本来就没有）—— DocumentManager 的 DeleteResult 直接用它
+   *
+   * 为什么按前 16 位删而不是传完整 hash：Dashboard 手里只有 `doc_id`（列表页/URL 里的那个），
+   * 与 `listHistoryByDocId` 同一套口径，避免「列表用 doc_id、删除用 file_hash」两套键。
+   */
+  async removeRecord(docId: string, collection?: string): Promise<number> {
+    const result =
+      collection === undefined
+        ? this.db.prepare(DELETE_BY_DOC_ID_SQL).run(docId)
+        : this.db.prepare(DELETE_BY_DOC_ID_AND_COLLECTION_SQL).run(docId, collection);
+    return Number(result.changes);
   }
 
   private upsert(input: {
