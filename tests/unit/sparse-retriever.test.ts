@@ -338,3 +338,73 @@ describe('修复 · retrieveAll（无集合名 → 跨集合稀疏召回 + 名�
     expect(() => mergeRankedLists([], 1.5)).toThrow(LibsError);
   });
 });
+
+/**
+ * 课 8 补丁 · `sparse.skip`：把「这一路为什么空」写成 trace 里的**事实**。
+ *
+ * 没有它，页面只有一句「这一路没有召回（或没有排名快照）」—— 分不清「没索引」「没关键词」
+ * 「关键词没命中」，于是「不限集合时稀疏路永远 0」这个真 bug 在页面上躺了很久。
+ */
+describe('补丁 · sparse.skip（空因可见）', () => {
+  /** 取 trace 里 sparse.skip 段的 data.reason */
+  function skipReason(trace: TraceContext): unknown {
+    return trace.toDict().stages.find((stage) => stage.stage === 'sparse.skip')?.data?.['reason'];
+  }
+
+  it('关键词为空 → reason=no_keywords', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieve('docs', [], 3, trace);
+
+    expect(skipReason(trace)).toBe('no_keywords');
+  });
+
+  it('集合没有索引 → reason=no_index（并带上 collection）', async () => {
+    const h = await harness({ skipIndex: true });
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieve('docs', ['bm25'], 3, trace);
+
+    const stage = trace.toDict().stages.find((item) => item.stage === 'sparse.skip');
+    expect(stage?.data?.['reason']).toBe('no_index');
+    expect(stage?.data?.['collection']).toBe('docs');
+  });
+
+  it('关键词没命中 → reason=no_match', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieve('docs', ['不存在的词'], 3, trace);
+
+    expect(skipReason(trace)).toBe('no_match');
+  });
+
+  it('倒排表命中但向量库已删掉 → reason=no_store_record', async () => {
+    const h = await harness();
+    await h.store.deleteByIds(['c2']);
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieve('docs', ['bm25'], 3, trace);
+
+    expect(skipReason(trace)).toBe('no_store_record');
+  });
+
+  it('跨集合路径同样记：一个索引都没有 → reason=no_index', async () => {
+    const h = await harness({ skipIndex: true });
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieveAll(['bm25'], 3, trace);
+
+    expect(skipReason(trace)).toBe('no_index');
+  });
+
+  it('有命中时**不写** sparse.skip（空因段只在真空时出现）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.retriever.retrieve('docs', ['bm25'], 3, trace);
+
+    expect(trace.toDict().stages.some((stage) => stage.stage === 'sparse.skip')).toBe(false);
+  });
+});

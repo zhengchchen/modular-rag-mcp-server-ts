@@ -142,6 +142,28 @@ export function traceTitleOf(trace: {
   return trace.trace_id;
 }
 
+/**
+ * Sparse 卡片空态文案：按 trace 里 `sparse.skip` 段的 `reason` 区分。
+ *
+ * 为什么不再用一句话打发：原来只有「这一路没有召回（或没有排名快照）」，
+ * 分不清「没索引」「没提取到关键词」「关键词没命中」——
+ * 「不限集合时稀疏路永远 0」这个真 bug 就是这么在页面上躺了很久。
+ */
+export function sparseEmptyText(reason: string | undefined): string {
+  switch (reason) {
+    case 'no_keywords':
+      return '这次问句没提取到关键词（只保留长度 ≥2 的非数字词）→ 词面召回没有输入';
+    case 'no_index':
+      return '还没有 BM25 索引（先 pnpm ingest 建索引），或该集合没被摄取过';
+    case 'no_match':
+      return '索引读到了，但问句里的关键词在语料里一个都没命中';
+    case 'no_store_record':
+      return '倒排表命中了，但向量库里已经没有这些 chunk（可能刚被删除）';
+    default:
+      return '这一路没有召回（或没有排名快照）';
+  }
+}
+
 function clampPct(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;

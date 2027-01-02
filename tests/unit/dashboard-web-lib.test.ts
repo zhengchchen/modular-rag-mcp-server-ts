@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatDuration,
   rankDiff,
+  sparseEmptyText,
   traceTitleOf,
   waterfallLayout,
 } from '../../web/src/lib/trace';
@@ -127,5 +128,27 @@ describe('课 8 · 前端 · 格式化与标题', () => {
     expect(traceTitleOf({ trace_id: 't2', meta: { file_path: 'docs/a.md' } })).toBe('docs/a.md');
     expect(traceTitleOf({ trace_id: 't3' })).toBe('t3');
     expect(traceTitleOf({ trace_id: 't4', meta: { query: '   ' } })).toBe('t4');
+  });
+});
+
+describe('课 8 补丁 · 前端 · sparseEmptyText（稀疏路空态不再一句话打发）', () => {
+  it('四种原因各有各的文案（能一眼看出该去修什么）', () => {
+    const texts = [
+      sparseEmptyText('no_keywords'),
+      sparseEmptyText('no_index'),
+      sparseEmptyText('no_match'),
+      sparseEmptyText('no_store_record'),
+    ];
+    expect(new Set(texts).size).toBe(4);
+    expect(sparseEmptyText('no_keywords')).toContain('没提取到关键词');
+    expect(sparseEmptyText('no_index')).toContain('pnpm ingest');
+    expect(sparseEmptyText('no_match')).toContain('没命中');
+    expect(sparseEmptyText('no_store_record')).toContain('向量库');
+  });
+
+  it('没有 reason（老 trace / 未知取值）→ 退到原来的兜底文案，不显示 undefined', () => {
+    expect(sparseEmptyText(undefined)).toContain('没有召回');
+    expect(sparseEmptyText('something-new')).toContain('没有召回');
+    expect(sparseEmptyText(undefined)).not.toContain('undefined');
   });
 });

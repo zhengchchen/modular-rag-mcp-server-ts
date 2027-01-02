@@ -42,6 +42,19 @@ export interface RankedHit {
   readonly score: number;
 }
 
+/**
+ * 稀疏路「没结果」的**原因**：记进 trace 的 `sparse.skip` 段，页面据此给不同文案。
+ *
+ * 为什么需要它：以前这一路空着，页面只有一句「这一路没有召回（或没有排名快照）」——
+ * 到底是没有索引、没提取到关键词、还是关键词没命中，全看不出来，
+ * 于是「稀疏路永远 0」这个真 bug 在页面上躺了很久没人发现。
+ */
+export type SparseSkipReason =
+  | 'no_keywords' // 问句没提取到关键词（QueryProcessor 只留长度 ≥2 的非数字词）
+  | 'no_index' // 没有对应的 BM25 索引（该集合还没 ingest / 一个索引都没有）
+  | 'no_match' // 索引读到了，但关键词在语料里没命中
+  | 'no_store_record'; // 倒排表命中了，但向量库里已经没有这些 chunk（刚被删过）
+
 export interface SparseRetrieverDeps {
   /** 读 C11 的索引（只用到 `load()` / `listCollections()`） */
   readonly bm25Indexer: Pick<BM25Indexer, 'load' | 'listCollections'>;
@@ -91,21 +104,30 @@ export class SparseRetriever {
       throw new LibsError(`SparseRetriever 的 topK 必须是正整数，收到 ${String(topK)}`);
     }
     if (keywords.length === 0) {
-      return []; // 没有关键词就没有词面召回（不是错误：纯语义查询会有这种输入）
+      // 没有关键词就没有词面召回（不是错误：纯语义查询会有这种输入）
+      await this.recordSkip('no_keywords', trace);
+      return [];
     }
 
     const index = await this.loadIndex(collection, trace);
     if (index === null) {
       // 这个集合还没 ingest（或索引被删了）：返回空，让上层提示「先 pnpm ingest」
       this.logger.warn('BM25 索引不存在，稀疏召回返回空', { collection });
+      await this.recordSkip('no_index', trace, { collection });
       return [];
     }
 
     const ranked = await this.score(index, keywords, topK, trace);
     if (ranked.length === 0) {
+      await this.recordSkip('no_match', trace, { collection });
       return [];
     }
-    return await this.toResults(ranked, trace);
+
+    const results = await this.toResults(ranked, trace);
+    if (results.length === 0) {
+      await this.recordSkip('no_store_record', trace, { collection });
+    }
+    return results;
   }
 
   /**
@@ -129,6 +151,7 @@ export class SparseRetriever {
       throw new LibsError(`SparseRetriever 的 topK 必须是正整数，收到 ${String(topK)}`);
     }
     if (keywords.length === 0) {
+      await this.recordSkip('no_keywords', trace);
       return [];
     }
 
@@ -157,6 +180,7 @@ export class SparseRetriever {
     if (loaded.indexes.length === 0) {
       // 一个索引都没有（还没 ingest / 索引被删了）：返回空，让上层提示「先 pnpm ingest」
       this.logger.warn('没有任何 BM25 索引，稀疏召回返回空', { collections: loaded.collections });
+      await this.recordSkip('no_index', trace, { collections: loaded.collections });
       return [];
     }
 
@@ -193,12 +217,33 @@ export class SparseRetriever {
     );
 
     if (merged.ranked.length === 0) {
+      await this.recordSkip('no_match', trace, { collections: loaded.collections });
       return [];
     }
-    return await this.toResults(merged.ranked, trace);
+
+    const results = await this.toResults(merged.ranked, trace);
+    if (results.length === 0) {
+      await this.recordSkip('no_store_record', trace, { collections: loaded.collections });
+    }
+    return results;
   }
 
   // -------------------------------------------------------------------------
+
+  /**
+   * 记一段 0ms 的 `sparse.skip`（**旁路**：没有 trace 就什么都不做）。
+   * 瀑布图上会多一行「稀疏路停在哪一步」，而不是让页面只能猜。
+   */
+  private async recordSkip(
+    reason: SparseSkipReason,
+    trace?: TraceContext,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    if (trace === undefined) {
+      return;
+    }
+    await trace.measure('sparse.skip', () => undefined, { reason, ...extra });
+  }
 
   private async loadIndex(collection: string, trace?: TraceContext): Promise<Bm25Index | null> {
     const run = async (): Promise<Bm25Index | null> => await this.bm25Indexer.load(collection);

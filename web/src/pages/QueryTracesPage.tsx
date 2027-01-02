@@ -6,11 +6,12 @@
  *  2. **Rerank 前后**：`fusion.top`（before）vs `rerank.rank.after`（after）→ 升降 / 新进 / 掉出；
  *  3. 回退时（`rerank.rank` 有 error）明确标出来：那次的「最终顺序」其实是融合顺序。
  */
-import { Alert, Card, Col, Descriptions, Empty, Row, Table, Tag } from 'antd';
+import { Alert, Card, Col, Descriptions, Empty, Row, Table, Tag, Typography } from 'antd';
 import type { ReactElement } from 'react';
 
 import { RankDiffTable } from '../components/RankDiffTable';
 import { TraceExplorer } from '../components/TraceExplorer';
+import { sparseEmptyText } from '../lib/trace';
 import type { TraceDict, TraceStage } from '../types';
 
 interface SnapshotItem {
@@ -52,10 +53,22 @@ export function QueryTracesPage(): ReactElement {
 function QueryDetail({ trace }: { readonly trace: TraceDict }): ReactElement {
   const meta = trace.meta ?? {};
   const dense = readSnapshot(stageOf(trace, 'dense.query'), 'top');
-  const sparse = readSnapshot(stageOf(trace, 'sparse.score'), 'top');
+  const sparseStage = stageOf(trace, 'sparse.score');
+  const sparse = readSnapshot(sparseStage, 'top');
   const fusion = readSnapshot(stageOf(trace, 'fusion'), 'top');
   const rerankStage = stageOf(trace, 'rerank.rank');
   const after = readSnapshot(rerankStage, 'after');
+
+  // 这一路空着时**为什么**空（`sparse.skip` 段的 reason）—— 不再是一句「没有召回」打发
+  const sparseSkipReason = stageOf(trace, 'sparse.skip')?.data?.['reason'];
+  const sparseEmpty = sparseEmptyText(
+    typeof sparseSkipReason === 'string' ? sparseSkipReason : undefined,
+  );
+  // 不限集合时是跨集合「名次合并」出来的分（≠ BM25 分，别跟 dense 分数比大小）
+  const sparseHint =
+    sparseStage?.data?.['merged_by'] === 'rrf-rank'
+      ? `跨 ${String(sparseStage.data?.['collection_count'] ?? '?')} 个集合按名次合并（RRF，k=${String(sparseStage.data?.['rrf_k'] ?? '?')}）→ 这里的分数不是 BM25 分，不能与 Dense 分数比大小`
+      : undefined;
 
   return (
     <>
@@ -84,7 +97,7 @@ function QueryDetail({ trace }: { readonly trace: TraceDict }): ReactElement {
         </Col>
         <Col xs={24} lg={12}>
           <Card size="small" title={`Sparse / BM25 召回（${sparse.length}）`}>
-            <SnapshotTable items={sparse} />
+            <SnapshotTable items={sparse} emptyText={sparseEmpty} hint={sparseHint} />
           </Card>
         </Col>
       </Row>
@@ -103,28 +116,43 @@ function QueryDetail({ trace }: { readonly trace: TraceDict }): ReactElement {
   );
 }
 
-function SnapshotTable({ items }: { readonly items: readonly SnapshotItem[] }): ReactElement {
+function SnapshotTable({
+  items,
+  emptyText,
+  hint,
+}: {
+  readonly items: readonly SnapshotItem[];
+  readonly emptyText?: string;
+  readonly hint?: string | undefined;
+}): ReactElement {
   if (items.length === 0) {
-    return <Empty description="这一路没有召回（或没有排名快照）" />;
+    return <Empty description={emptyText ?? '这一路没有召回（或没有排名快照）'} />;
   }
   return (
-    <Table<SnapshotItem>
-      size="small"
-      pagination={false}
-      rowKey="chunk_id"
-      dataSource={[...items]}
-      columns={[
-        { title: '#', width: 46, render: (_: unknown, __: SnapshotItem, index: number) => index + 1 },
-        { title: 'chunk_id', dataIndex: 'chunk_id', ellipsis: true },
-        {
-          title: '分数',
-          dataIndex: 'score',
-          width: 110,
-          render: (value: number) => (
-            <Tag color="geekblue">{Number.isInteger(value) ? value : value.toFixed(4)}</Tag>
-          ),
-        },
-      ]}
-    />
+    <>
+      <Table<SnapshotItem>
+        size="small"
+        pagination={false}
+        rowKey="chunk_id"
+        dataSource={[...items]}
+        columns={[
+          { title: '#', width: 46, render: (_: unknown, __: SnapshotItem, index: number) => index + 1 },
+          { title: 'chunk_id', dataIndex: 'chunk_id', ellipsis: true },
+          {
+            title: '分数',
+            dataIndex: 'score',
+            width: 110,
+            render: (value: number) => (
+              <Tag color="geekblue">{Number.isInteger(value) ? value : value.toFixed(4)}</Tag>
+            ),
+          },
+        ]}
+      />
+      {hint === undefined ? null : (
+        <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
+          {hint}
+        </Typography.Paragraph>
+      )}
+    </>
   );
 }
