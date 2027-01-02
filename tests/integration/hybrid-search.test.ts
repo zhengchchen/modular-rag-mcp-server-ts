@@ -31,6 +31,7 @@ import {
 import { QueryProcessor } from '@/core/query_engine/query_processor';
 import { SparseRetriever } from '@/core/query_engine/sparse_retriever';
 import type { Settings } from '@/core/settings';
+import { TraceContext } from '@/core/trace/trace_context';
 import type { RetrievalResult } from '@/core/types';
 import { SparseEncoder } from '@/ingestion/embedding/sparse_encoder';
 import { BM25Indexer } from '@/ingestion/storage/bm25_indexer';
@@ -342,4 +343,83 @@ describe('课 4 · D5 后置过滤 applyMetadataFilters（纯函数）', () => {
     ).toEqual(['a', 'b']);
   });
 });
+
+
+// ---------------------------------------------------------------------------
+// 课 6 · F3：Query 链路打点（spec 的 5 段口径 → 我们的段名见 docs/lessons/lesson-06.md）
+// ---------------------------------------------------------------------------
+
+describe('课 6 · F3 Query 链路打点', () => {
+  it('一次检索留齐 spec 的 5 段口径：query_processing / hybrid.recall(含 dense.* sparse.*) / fusion', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('向量 召回', 3, { collection: 'docs' }, trace);
+
+    const names = trace.toDict().stages.map((stage) => stage.stage);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'query_processing',
+        'hybrid.recall',
+        'fusion',
+        'dense.embed',
+        'dense.query',
+        'sparse.load',
+        'sparse.score',
+        'sparse.fetch',
+      ]),
+    );
+  });
+
+  it('两路并行的段都挂在 hybrid.recall 下面（同一个父 span）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('向量 召回', 3, { collection: 'docs' }, trace);
+
+    const stages = trace.toDict().stages;
+    const recall = stages.find((stage) => stage.stage === 'hybrid.recall');
+    const children = stages
+      .filter((stage) => stage.parent_span_id === recall?.span_id)
+      .map((stage) => stage.stage);
+
+    expect(recall?.parent_span_id).toBeNull();
+    expect(recall?.depth).toBe(0);
+    expect(children).toEqual(
+      expect.arrayContaining(['dense.embed', 'dense.query', 'sparse.load', 'sparse.score', 'sparse.fetch']),
+    );
+  });
+
+  it('query_processing 段记 method + 关键词数 + 过滤键', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('向量 召回', 3, { collection: 'docs' }, trace);
+
+    const stage = trace.toDict().stages.find((s) => s.stage === 'query_processing');
+    expect(stage?.data).toEqual({ method: 'rule', keyword_count: 2, filter_keys: ['collection'] });
+  });
+
+  it('fusion 段记 method / k / 候选数 → 融合后 → 过滤后 → limit（「为什么只剩 1 条」有据可查）', async () => {
+    const h = await harness();
+    const trace = new TraceContext({ traceType: 'query' });
+
+    await h.hybrid.search('向量 召回', 1, { collection: 'other' }, trace);
+
+    const stage = trace.toDict().stages.find((s) => s.stage === 'fusion');
+    expect(stage?.data).toMatchObject({ method: 'rrf', k: 60, limit: 1 });
+    expect(typeof stage?.data?.['candidates']).toBe('number');
+    expect(typeof stage?.data?.['fused']).toBe('number');
+    expect(stage?.data?.['filtered']).toBe(1);
+  });
+
+  it('不传 trace 时一次打点都不做（课 4 的行为不变）', async () => {
+    const h = await harness();
+
+    const results = await h.hybrid.search('向量 召回', 2, { collection: 'docs' });
+
+    expect(ids(results)).toContain('d1');
+  });
+});
+
 

@@ -77,6 +77,13 @@ export interface RecordStageOptions {
   startedMs?: number;
 }
 
+/**
+ * `measure` 的第三参也可以是函数：**拿结果算 data**。
+ * 为什么需要：像「融合后剩几条 / 过滤后剩几条」这种数字，跑完才知道；
+ * 提前写死只能写成静态常量（那是假的）。抛错时不调用它（没有结果可算）。
+ */
+export type StageDataBuilder<T> = (result: T) => Record<string, unknown>;
+
 /** 挂在异步上下文上的「当前活跃 span」 */
 interface ActiveSpan {
   readonly spanId: string;
@@ -135,27 +142,32 @@ export class TraceContext {
   async measure<T>(
     stage: string,
     fn: () => Promise<T> | T,
-    data?: Record<string, unknown>,
+    data?: Record<string, unknown> | StageDataBuilder<T>,
   ): Promise<T> {
     const parent = this.spanStorage.getStore();
     const spanId = this.nextSpanId();
     const depth = parent === undefined ? 0 : parent.depth + 1;
     const parentSpanId = parent?.spanId ?? null;
     const startedAt = Date.now();
+    const staticData = typeof data === 'function' ? undefined : data;
+    const builder = typeof data === 'function' ? data : undefined;
     const base = {
       stage,
       spanId,
       parentSpanId,
       depth,
       startedAt,
-      ...(data === undefined ? {} : { data }),
+      ...(staticData === undefined ? {} : { data: staticData }),
     };
 
     try {
       const result = await this.spanStorage.run({ spanId, depth }, async () => await fn());
-      this.pushMeasured(base, Date.now() - startedAt);
+      // data 给的是函数时就地算（候选数 / 过滤后条数这类只能事后才知道）
+      const resolved = builder === undefined ? staticData : builder(result);
+      this.pushMeasured(resolved === undefined ? base : { ...base, data: resolved }, Date.now() - startedAt);
       return result;
     } catch (error) {
+      // 抛错时没有结果可算 → 只留静态 data（函数式 data 放弃，不留半截数据）
       this.pushMeasured(base, Date.now() - startedAt, error);
       throw error;
     }

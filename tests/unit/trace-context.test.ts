@@ -296,3 +296,39 @@ describe('课 6 F1 · 父子 span（AsyncLocalStorage，并行也安全）', () 
   });
 });
 
+describe('课 6 F1 · measure 的 data 可以「算完再填」', () => {
+  it('第三参给函数：拿结果算 data（候选数 / 过滤后条数这类只能事后才知道）', async () => {
+    const trace = new TraceContext();
+
+    const count = await trace.measure('fusion', () => [1, 2, 3].slice(0, 2), (sliced) => ({
+      method: 'rrf',
+      returned: sliced.length,
+    }));
+
+    expect(count).toEqual([1, 2]);
+    expect(trace.toDict().stages[0]?.data).toEqual({ method: 'rrf', returned: 2 });
+  });
+
+  it('函数式 data 遇到抛错：不调 builder、不留 data，但 error 照记', async () => {
+    const trace = new TraceContext();
+    let called = 0;
+
+    await expect(
+      trace.measure(
+        'fusion',
+        () => {
+          throw new Error('融合炸了');
+        },
+        () => {
+          called += 1;
+          return { method: 'rrf' };
+        },
+      ),
+    ).rejects.toThrow('融合炸了');
+
+    expect(called).toBe(0);
+    expect(trace.toDict().stages[0]?.data).toBeUndefined();
+    expect(trace.toDict().stages[0]?.error).toContain('融合炸了');
+  });
+});
+

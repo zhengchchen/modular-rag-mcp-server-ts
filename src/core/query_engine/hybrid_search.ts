@@ -23,7 +23,7 @@
  */
 import { rrfFuse, type RrfFusionOptions } from '@/core/query_engine/fusion';
 import type { ProcessedQuery, QueryProcessor } from '@/core/query_engine/query_processor';
-import type { TraceContext } from '@/core/trace/trace_context';
+import type { StageDataBuilder, TraceContext } from '@/core/trace/trace_context';
 import type { RetrievalResult } from '@/core/types';
 import { LibsError } from '@/libs/errors';
 import type { Settings } from '@/core/settings';
@@ -107,16 +107,50 @@ export class HybridSearch {
       );
     }
 
-    const processed = this.queryProcessor.process(query, filters);
+    // ── 课 6 · F3 打点：三段（spec 的 5 段口径 ↔ 我们的段名，见 lesson-06）─────────
+    const processed = await timed(
+      trace,
+      'query_processing',
+      () => this.queryProcessor.process(query, filters),
+      (result) => ({
+        method: 'rule', // 没有 LLM 改写：D1 的 QueryProcessor 是规则式的
+        keyword_count: result.keywords.length,
+        filter_keys: Object.keys(result.filters),
+      }),
+    );
     if (processed.original.trim() === '') {
       return []; // 空问句：一次 embedding 请求都不该发（同 D2 的短路）
     }
 
-    const lists = await this.recallBothPaths(processed, trace);
-    const fused = this.fusion(lists, { k: this.retrieval.rrf_k });
-    const filtered = applyMetadataFilters(fused, processed.filters);
+    // 父 span：把并行两路包进去 —— 瀑布图上才看得出 dense.* / sparse.* 是**并排**跑的
+    // （它们是这个 span 的子：靠课 6 的 AsyncLocalStorage 自动得出，不用手写 parent）
+    const lists = await timed(
+      trace,
+      'hybrid.recall',
+      async () => await this.recallBothPaths(processed, trace),
+      (result) => ({ method: 'parallel', path_count: result.length }),
+    );
 
-    return filtered.slice(0, limit);
+    const fusionResult = await timed(
+      trace,
+      'fusion',
+      () => {
+        const fused = this.fusion(lists, { k: this.retrieval.rrf_k });
+        const filtered = applyMetadataFilters(fused, processed.filters);
+        return {
+          sliced: filtered.slice(0, limit),
+          counts: {
+            candidates: lists.reduce((total, list) => total + list.length, 0),
+            fused: fused.length,
+            filtered: filtered.length,
+            limit,
+          },
+        };
+      },
+      (result) => ({ method: 'rrf', k: this.retrieval.rrf_k, ...result.counts }),
+    );
+
+    return fusionResult.sliced;
   }
 
   // -------------------------------------------------------------------------
@@ -241,4 +275,22 @@ function describeReason(reason: unknown): string {
     return `${reason.name}: ${reason.message}`;
   }
   return String(reason);
+}
+
+/**
+ * 课 6 · 埋点的薄封装：`trace` 没传（老调用方 / 不关心耗时）就只跑活、一次打点都不做。
+ *
+ * 为什么不直接写 `trace?.measure(...)`：`trace?.` 在 `undefined` 时会**整个表达式变成
+ * undefined**，不会执行 `run()` —— 那是很隐蔽的 bug。这里显式分支，语义清楚。
+ */
+async function timed<T>(
+  trace: TraceContext | undefined,
+  stage: string,
+  run: () => Promise<T> | T,
+  data?: Record<string, unknown> | StageDataBuilder<T>,
+): Promise<T> {
+  if (trace === undefined) {
+    return await run();
+  }
+  return await trace.measure(stage, run, data);
 }
